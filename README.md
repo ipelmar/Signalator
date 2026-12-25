@@ -34,7 +34,7 @@ export PATH="$(go env GOPATH)/bin:$PATH"
 signalator
 ```
 
-The full-screen interface has keyboard guided screens for contacts, invites, and live chat. Use the arrow keys and Enter, or the number keys on the home screen. Press **Q** to quit. The Bettor node keeps running in the background.
+The full-screen interface is organized into **Overview**, **Contacts**, and **Calls**. Add people and create invites under Contacts; wait for a call or join one under Calls. Use the arrow keys and Enter, or the number keys on the home screen. Press **Q** to quit. The Bettor node keeps running in the background.
 
 For scripts or terminals without a full-screen interface, the command line remains available:
 

@@ -24,7 +24,13 @@ Run `signalator status` to see the local contact ID and whether the node current
 
 ## Commands and paths
 
-Run `signalator` with no command to open the full-screen terminal interface. The home screen shows Bettor API connectivity, Relaytor readiness and your contact ID. Use arrow keys or **J/K** to move, **Enter** to open a screen, **R** to refresh status, and **Q** to quit. The contact screen adds and selects saved contacts. Invite forms create a private file with owner-only permissions; listen and join screens open an existing invite. While chatting, press **Enter** to send, **Esc** or type `/quit` to leave. The Bettor node continues running after the Signalator interface closes.
+Run `signalator` with no command to open the full-screen terminal interface. The home screen shows Bettor API connectivity, Relaytor readiness and your contact ID. Use arrow keys or **J/K** to move, **Enter** to open a screen, **R** to refresh status, and **Q** to quit. The interface has three areas:
+
+- **Overview** shows your local Bettor connection and Relaytor readiness.
+- **Contacts** adds contacts and creates private invite files for a selected contact. Press **A** to add a contact or **C**/**Enter** to create an invite for the selected contact.
+- **Calls** has the two call actions: wait for a call using an invite file, or join a call using an invite file.
+
+While chatting, press **Enter** to send, **Esc** or type `/quit` to leave. The Bettor node continues running after the Signalator interface closes.
 
 The full-screen interface starts only when standard input and output are terminals. In scripts and pipes, use the commands below:
 

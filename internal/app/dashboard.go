@@ -19,6 +19,7 @@ type dashboardPage uint8
 const (
 	pageHome dashboardPage = iota
 	pageContacts
+	pageCalls
 	pageForm
 	pageChat
 )
@@ -45,8 +46,8 @@ type dashboardModel struct {
 	contactName  string
 	contacts     []contacts.Contact
 	selected     int
-	picking      bool
 	menuSelected int
+	callSelected int
 	width        int
 	height       int
 	contactID    string
@@ -96,10 +97,7 @@ var (
 var dashboardMenu = []string{
 	"Overview",
 	"Contacts",
-	"Add a contact",
-	"Create an invite",
-	"Wait for a call",
-	"Join a call",
+	"Calls",
 }
 
 func runDashboard(ctx context.Context, socket, data string, input io.Reader, output, diagnostics io.Writer) error {
@@ -260,35 +258,50 @@ func (model dashboardModel) updateNavigation(key tea.KeyMsg) (tea.Model, tea.Cmd
 	case "up", "k":
 		if model.page == pageContacts && len(model.contacts) > 0 {
 			model.selected = (model.selected + len(model.contacts) - 1) % len(model.contacts)
+		} else if model.page == pageCalls {
+			model.callSelected = (model.callSelected + 1) % 2
 		} else {
 			model.menuSelected = (model.menuSelected + len(dashboardMenu) - 1) % len(dashboardMenu)
 		}
 	case "down", "j":
 		if model.page == pageContacts && len(model.contacts) > 0 {
 			model.selected = (model.selected + 1) % len(model.contacts)
+		} else if model.page == pageCalls {
+			model.callSelected = (model.callSelected + 1) % 2
 		} else {
 			model.menuSelected = (model.menuSelected + 1) % len(dashboardMenu)
 		}
 	case "esc", "left":
 		model.page = pageHome
-		model.picking = false
 	case "r":
 		model.statusBusy = true
 		return model, model.refreshStatus()
 	case "a":
-		model.menuSelected = 2
-		return model.activateMenu()
+		if model.page == pageContacts {
+			model.contactName = ""
+			model = model.beginForm(formContactName, "Choose a nickname for this contact", "")
+		}
+	case "c":
+		if model.page == pageContacts && len(model.contacts) > 0 {
+			model = model.beginForm(formInvitePath, "Save this private invite as", "call.invite")
+		}
 	case "enter", "right":
 		if model.page == pageContacts {
-			if model.picking && len(model.contacts) > 0 {
+			if len(model.contacts) > 0 {
 				model = model.beginForm(formInvitePath, "Where should the private invite be saved?", "call.invite")
 			} else {
-				model.notice = "Choose Add a contact or Create an invite from the menu."
+				model.notice = "Add a contact first with A."
+			}
+		} else if model.page == pageCalls {
+			if model.callSelected == 0 {
+				model = model.beginForm(formListenPath, "Path to the invite file you received", "call.invite")
+			} else {
+				model = model.beginForm(formJoinPath, "Path to the invite file you received", "call.invite")
 			}
 		} else {
 			return model.activateMenu()
 		}
-	case "1", "2", "3", "4", "5", "6":
+	case "1", "2", "3":
 		model.menuSelected = int(key.String()[0] - '1')
 		return model.activateMenu()
 	}
@@ -303,20 +316,9 @@ func (model dashboardModel) activateMenu() (tea.Model, tea.Cmd) {
 		return model, model.refreshStatus()
 	case 1:
 		model.page = pageContacts
-		model.picking = false
 		return model, model.loadContacts()
 	case 2:
-		model.contactName = ""
-		model = model.beginForm(formContactName, "Choose a nickname for this contact", "alice")
-	case 3:
-		model.picking = true
-		model.page = pageContacts
-		model.notice = "Select a contact and press Enter to create an invite."
-		return model, model.loadContacts()
-	case 4:
-		model = model.beginForm(formListenPath, "Path to the invite file you received", "call.invite")
-	case 5:
-		model = model.beginForm(formJoinPath, "Path to the invite file you received", "call.invite")
+		model.page = pageCalls
 	}
 	return model, nil
 }
@@ -373,7 +375,6 @@ func (model dashboardModel) updateForm(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		contact := model.contacts[model.selected]
 		model.page = pageHome
 		model.form = formNone
-		model.picking = false
 		return model, model.createInvite(contact.ID, value)
 	case formListenPath, formJoinPath:
 		invite, err := readInvite(value)
@@ -497,6 +498,8 @@ func (model dashboardModel) View() string {
 	switch model.page {
 	case pageContacts:
 		body = model.viewContacts(contentWidth)
+	case pageCalls:
+		body = model.viewCalls(contentWidth)
 	case pageForm:
 		body = model.viewForm(contentWidth)
 	case pageChat:
@@ -505,7 +508,11 @@ func (model dashboardModel) View() string {
 		body = model.viewHome(contentWidth)
 	}
 	footer := styleMuted.Render("↑/↓ navigate   Enter select   R refresh   Esc back   Q quit")
-	if model.page == pageForm {
+	if model.page == pageContacts {
+		footer = styleMuted.Render("A add contact   C create invite   Enter create invite   Esc back")
+	} else if model.page == pageCalls {
+		footer = styleMuted.Render("↑/↓ choose   Enter continue   Esc back")
+	} else if model.page == pageForm {
 		footer = styleMuted.Render("Enter confirm   Esc cancel")
 	} else if model.page == pageChat {
 		footer = styleMuted.Render("Enter send   /quit leave chat   Esc close")
@@ -531,7 +538,7 @@ func (model dashboardModel) viewHome(width int) string {
 		}
 		options = append(options, line)
 	}
-	left := styleCard.Width(31).Render(styleBright.Render("GET STARTED") + "\n\n" + strings.Join(options, "\n"))
+	left := styleCard.Width(31).Render(styleBright.Render("GO TO") + "\n\n" + strings.Join(options, "\n"))
 	message := "Your conversations stay tied to contact IDs. Bettor builds the encrypted Relaytor path; Signalator gives you the controls."
 	if !model.ready {
 		message += "\n\n" + styleMuted.Render("Turn on mining and visibility in Bettor, then wait for a ticket and verified peers.")
@@ -541,10 +548,6 @@ func (model dashboardModel) viewHome(width int) string {
 }
 
 func (model dashboardModel) viewContacts(width int) string {
-	title := "CONTACTS"
-	if model.picking {
-		title = "CHOOSE WHO TO INVITE"
-	}
 	var lines []string
 	if len(model.contacts) == 0 {
 		lines = append(lines, styleMuted.Render("No contacts saved yet. Choose Add a contact to get started."))
@@ -561,7 +564,25 @@ func (model dashboardModel) viewContacts(width int) string {
 			lines = append(lines, line)
 		}
 	}
-	return styleCard.Width(width).Render(styleBrand.Render(title) + "\n\n" + strings.Join(lines, "\n") + "\n\n" + styleMuted.Render("A  add contact     Enter  select     Esc  back"))
+	return styleCard.Width(width).Render(styleBrand.Render("CONTACTS") + "\n\n" + strings.Join(lines, "\n") + "\n\n" + styleMuted.Render("A  add contact     C / Enter  create invite     Esc  back"))
+}
+
+func (model dashboardModel) viewCalls(width int) string {
+	options := []string{
+		"Wait for a call",
+		"Join a call",
+	}
+	var lines []string
+	for index, option := range options {
+		line := "  " + option
+		if index == model.callSelected {
+			line = styleSelected.Width(32).Render("› " + option)
+		}
+		lines = append(lines, line)
+	}
+	content := styleBrand.Render("CALLS") + "\n\n" + strings.Join(lines, "\n\n") + "\n\n" +
+		styleMuted.Render("Use the invite file you shared or received. Each invite is for one live call.")
+	return styleCard.Width(width).Render(content)
 }
 
 func (model dashboardModel) viewForm(width int) string {
