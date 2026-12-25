@@ -22,7 +22,7 @@ Usage: ./examples/local-demo/demo.sh COMMAND [NODE]
   status       Show node state
   ips          Show each node's Docker IP and Bettor peer ID
   logs [NODE]  Follow logs for all nodes or one node
-  ui NODE      Open Signalator for alice or bob on the host
+  ui NODE      Open Routor for alice or bob on the host
   shell NODE   Open a shell inside a running node
   down         Stop and remove demo containers and network
 
@@ -126,7 +126,7 @@ up() {
     require_docker
     if [[ ! -f "$bettor_source/go.mod" || ! -d "$bettor_source/src" ]]; then
         echo "Bettor source checkout not found at: $bettor_source" >&2
-        echo 'Clone Bettor next to Signalator or set BETTOR_SOURCE_DIR.' >&2
+        echo 'Clone Bettor next to Routor or set BETTOR_SOURCE_DIR.' >&2
         return 1
     fi
     local node container
@@ -153,11 +153,11 @@ up() {
     ips
     cat <<EOF
 
-Open Alice's Signalator:
-  signalator -socket "$state/alice/control/circuits.sock" -data "$state/signalator-alice"
+Open Alice's Routor:
+  routor -socket "$state/alice/control/circuits.sock" -data "$state/routor-alice"
 
-Open Bob's Signalator in another terminal:
-  signalator -socket "$state/bob/control/circuits.sock" -data "$state/signalator-bob"
+Open Bob's Routor in another terminal:
+  routor -socket "$state/bob/control/circuits.sock" -data "$state/routor-bob"
 
 Share the IDs shown in each Overview. Add the other ID under Contacts, press R
 on the caller's contact, then choose Calls → Scan for incoming calls on Bob.
@@ -219,17 +219,17 @@ case "${1:-help}" in
             alice|bob) endpoint=$2 ;;
             *) echo "Choose 'alice' or 'bob': $0 ui alice" >&2; exit 2 ;;
         esac
-        command -v signalator >/dev/null || {
-            echo 'Signalator is not installed or is missing from PATH.' >&2
+        command -v routor >/dev/null || {
+            echo 'Routor is not installed or is missing from PATH.' >&2
             exit 1
         }
         [[ $(docker inspect -f '{{.State.Running}}' "$(container_name "$endpoint")" 2>/dev/null || true) == true ]] || {
             echo "The $endpoint node is not running. Start the demo with '$0 up'." >&2
             exit 1
         }
-        exec signalator \
+        exec routor \
             -socket "$state/$endpoint/control/circuits.sock" \
-            -data "$state/signalator-$endpoint"
+            -data "$state/routor-$endpoint"
         ;;
     shell)
         [[ -n ${2:-} ]] || { echo "Use: $0 shell NODE" >&2; exit 2; }

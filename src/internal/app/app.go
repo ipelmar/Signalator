@@ -1,4 +1,4 @@
-// Package app implements the Signalator terminal interface.
+// Package app implements the Routor terminal interface.
 package app
 
 import (
@@ -17,10 +17,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/ipelmar/Relaytor/src/relaytor"
-	"github.com/ipelmar/Signalator/src/internal/contacts"
+	"github.com/ipelmar/Routor/src/internal/contacts"
 )
 
-const usage = `Usage: signalator [-socket PATH] [-data DIR] COMMAND
+const usage = `Usage: routor [-socket PATH] [-data DIR] COMMAND
 
   status                      Show Bettor readiness
   id                          Print your Relaytor contact ID
@@ -45,15 +45,15 @@ func defaultPaths() (socket, data string) {
 	if bettorData == "" {
 		bettorData = filepath.Join(root, "bettor")
 	}
-	return filepath.Join(bettorData, "control", "circuits.sock"), filepath.Join(root, "signalator")
+	return filepath.Join(bettorData, "control", "circuits.sock"), filepath.Join(root, "routor")
 }
 
 func Run(ctx context.Context, args []string, input io.Reader, output, diagnostics io.Writer) error {
 	socket, data := defaultPaths()
-	flags := flag.NewFlagSet("signalator", flag.ContinueOnError)
+	flags := flag.NewFlagSet("routor", flag.ContinueOnError)
 	flags.SetOutput(diagnostics)
 	socketPath := flags.String("socket", socket, "Bettor circuit Unix socket")
-	dataDirectory := flags.String("data", data, "Signalator data directory")
+	dataDirectory := flags.String("data", data, "Routor data directory")
 	flags.Usage = func() { fmt.Fprint(diagnostics, usage) }
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -73,7 +73,7 @@ func Run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 	switch args[0] {
 	case "contact":
 		if len(args) != 4 || args[1] != "add" {
-			return errors.New("use: signalator contact add NAME ID")
+			return errors.New("use: routor contact add NAME ID")
 		}
 		if err := store.Add(contacts.Contact{Name: args[2], ID: args[3]}); err != nil {
 			return err
@@ -82,7 +82,7 @@ func Run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 		return nil
 	case "contacts":
 		if len(args) != 1 {
-			return errors.New("use: signalator contacts")
+			return errors.New("use: routor contacts")
 		}
 		entries, err := store.List()
 		if err != nil {
@@ -94,7 +94,7 @@ func Run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 		return nil
 	case "status", "id":
 		if len(args) != 1 {
-			return fmt.Errorf("use: signalator %s", args[0])
+			return fmt.Errorf("use: routor %s", args[0])
 		}
 		status, err := relaytor.NewClient(*socketPath).Status(ctx)
 		if err != nil {
@@ -108,7 +108,7 @@ func Run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 		return nil
 	case "invite":
 		if len(args) != 3 {
-			return errors.New("use: signalator invite CONTACT FILE")
+			return errors.New("use: routor invite CONTACT FILE")
 		}
 		contact, err := store.Resolve(args[1])
 		if err != nil {
@@ -129,7 +129,7 @@ func Run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 		return nil
 	case "ring":
 		if len(args) != 2 {
-			return errors.New("use: signalator ring CONTACT")
+			return errors.New("use: routor ring CONTACT")
 		}
 		contact, err := store.Resolve(args[1])
 		if err != nil {
@@ -138,7 +138,7 @@ func Run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 		return chat(ctx, *socketPath, "ring", contact, input, output, diagnostics)
 	case "incoming":
 		if len(args) != 1 {
-			return errors.New("use: signalator incoming")
+			return errors.New("use: routor incoming")
 		}
 		lookupContext, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
@@ -157,7 +157,7 @@ func Run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 		return nil
 	case "listen", "join":
 		if len(args) != 2 {
-			return fmt.Errorf("use: signalator %s FILE", args[0])
+			return fmt.Errorf("use: routor %s FILE", args[0])
 		}
 		invite, err := readInvite(args[1])
 		if err != nil {
@@ -165,7 +165,7 @@ func Run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 		}
 		return chat(ctx, *socketPath, args[0], invite, input, output, diagnostics)
 	default:
-		return fmt.Errorf("unknown command %q (run signalator help)", args[0])
+		return fmt.Errorf("unknown command %q (run routor help)", args[0])
 	}
 }
 

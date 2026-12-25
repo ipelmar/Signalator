@@ -13,7 +13,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/ipelmar/Relaytor/src/relaytor"
-	"github.com/ipelmar/Signalator/src/internal/contacts"
+	"github.com/ipelmar/Routor/src/internal/contacts"
 )
 
 type dashboardPage uint8
@@ -150,7 +150,7 @@ func runDashboard(ctx context.Context, socket, data string, input io.Reader, out
 		final.closeChat()
 	}
 	if err != nil {
-		fmt.Fprintln(diagnostics, "Signalator UI stopped:", err)
+		fmt.Fprintln(diagnostics, "Routor UI stopped:", err)
 	}
 	return err
 }
@@ -739,7 +739,7 @@ func (model dashboardModel) viewHome(width int) string {
 		options = append(options, line)
 	}
 	left := styleCard.Width(31).Render(styleBright.Render("GO TO") + "\n\n" + strings.Join(options, "\n"))
-	message := "Your conversations stay tied to contact IDs. Bettor builds the encrypted Relaytor path; Signalator gives you the controls."
+	message := "Your conversations stay tied to contact IDs. Bettor builds the encrypted Relaytor path; Routor gives you the controls."
 	if !model.ready {
 		message += "\n\n" + styleMuted.Render("Turn on mining and visibility in Bettor, then wait for a ticket and verified peers.")
 	}

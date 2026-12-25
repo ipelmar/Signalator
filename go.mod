@@ -1,4 +1,4 @@
-module github.com/ipelmar/Signalator
+module github.com/ipelmar/Routor
 
 go 1.25.7
 

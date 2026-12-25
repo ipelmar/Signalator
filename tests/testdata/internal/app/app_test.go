@@ -45,7 +45,7 @@ func TestContactAndInviteFile(t *testing.T) {
 	id := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
 	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{11}, 32))
 	localID := base64.RawURLEncoding.EncodeToString(key.Public().(ed25519.PublicKey))
-	socketDirectory, err := os.MkdirTemp("", "signalator-test.")
+	socketDirectory, err := os.MkdirTemp("", "routor-test.")
 	if err != nil {
 		t.Fatal(err)
 	}
