@@ -77,6 +77,9 @@ func (client *Client) Read() (Event, error) {
 		return event, errors.New("incompatible Bettor Relaytor API version")
 	}
 	if event.Type == "error" {
+		if event.Text == "unknown Relaytor API action" {
+			return event, errors.New("this Bettor version does not support DHT inbox calls; update and restart Bettor")
+		}
 		return event, errors.New(event.Text)
 	}
 	return event, nil

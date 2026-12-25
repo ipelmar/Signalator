@@ -6,6 +6,7 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -20,6 +21,7 @@ const (
 	pageHome dashboardPage = iota
 	pageContacts
 	pageCalls
+	pageWatch
 	pageForm
 	pageChat
 )
@@ -36,29 +38,36 @@ const (
 )
 
 type dashboardModel struct {
-	ctx          context.Context
-	socket       string
-	store        contacts.Store
-	page         dashboardPage
-	form         dashboardForm
-	input        textinput.Model
-	formPrompt   string
-	contactName  string
-	contacts     []contacts.Contact
-	selected     int
-	menuSelected int
-	callSelected int
-	width        int
-	height       int
-	contactID    string
-	ready        bool
-	statusKnown  bool
-	statusBusy   bool
-	notice       string
-	client       *api.Client
-	chatPeer     string
-	chatState    string
-	chatLines    []string
+	ctx           context.Context
+	socket        string
+	store         contacts.Store
+	page          dashboardPage
+	form          dashboardForm
+	input         textinput.Model
+	formPrompt    string
+	contactName   string
+	contacts      []contacts.Contact
+	selected      int
+	menuSelected  int
+	callSelected  int
+	watchStatus   string
+	watchBusy     bool
+	watchInvite   string
+	watchPeer     string
+	ignoredInvite string
+	watchContext  context.Context
+	cancelWatch   context.CancelFunc
+	width         int
+	height        int
+	contactID     string
+	ready         bool
+	statusKnown   bool
+	statusBusy    bool
+	notice        string
+	client        *api.Client
+	chatPeer      string
+	chatState     string
+	chatLines     []string
 }
 
 type dashboardStatusMsg struct {
@@ -82,6 +91,13 @@ type dashboardSessionEventMsg struct {
 }
 
 type dashboardNoticeMsg string
+
+type dashboardIncomingMsg struct {
+	event api.Event
+	err   error
+}
+
+type dashboardScanTickMsg struct{}
 
 var (
 	styleBrand    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#C9A7FF"))
@@ -112,8 +128,12 @@ func runDashboard(ctx context.Context, socket, data string, input io.Reader, out
 		input:     textField,
 		chatState: "Not connected",
 	}
-	program := tea.NewProgram(model, tea.WithAltScreen(), tea.WithInput(input), tea.WithOutput(output))
-	_, err := program.Run()
+	program := tea.NewProgram(model, tea.WithContext(ctx), tea.WithAltScreen(), tea.WithInput(input), tea.WithOutput(output))
+	finalModel, err := program.Run()
+	if final, ok := finalModel.(dashboardModel); ok {
+		final.stopWatching()
+		final.closeChat()
+	}
 	if err != nil {
 		fmt.Fprintln(diagnostics, "Signalator UI stopped:", err)
 	}
@@ -157,6 +177,25 @@ func (model dashboardModel) readSession() tea.Cmd {
 	return func() tea.Msg {
 		event, err := client.Read()
 		return dashboardSessionEventMsg{event: event, err: err}
+	}
+}
+
+func (model dashboardModel) scanIncomingCall() tea.Cmd {
+	ctx, socket := model.watchContext, model.socket
+	if ctx == nil {
+		ctx = model.ctx
+	}
+	return func() tea.Msg {
+		client, err := api.Dial(ctx, socket)
+		if err != nil {
+			return dashboardIncomingMsg{err: err}
+		}
+		defer client.Close()
+		if err := client.Send(api.Request{Action: "incoming"}); err != nil {
+			return dashboardIncomingMsg{err: err}
+		}
+		event, err := client.Read()
+		return dashboardIncomingMsg{event: event, err: err}
 	}
 }
 
@@ -238,12 +277,45 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case dashboardNoticeMsg:
 		model.notice = string(message)
 		return model, nil
+	case dashboardIncomingMsg:
+		model.watchBusy = false
+		if model.page != pageWatch {
+			return model, nil
+		}
+		if message.err != nil {
+			model.watchStatus = "DHT scan failed: " + message.err.Error()
+			return model, tea.Tick(5*time.Second, func(time.Time) tea.Msg { return dashboardScanTickMsg{} })
+		}
+		if message.event.Type == "incoming" {
+			if !contacts.ValidID(message.event.Peer) || !validInvite(message.event.Invite) {
+				model.watchStatus = "Bettor returned an invalid incoming call."
+				return model, tea.Tick(5*time.Second, func(time.Time) tea.Msg { return dashboardScanTickMsg{} })
+			}
+			if message.event.Invite != model.ignoredInvite {
+				model.watchInvite = message.event.Invite
+				model.watchPeer = message.event.Peer
+				model.watchStatus = "Incoming call found"
+				return model, nil
+			}
+		} else {
+			model.watchStatus = "No incoming calls yet. Checking the DHT again shortly…"
+		}
+		return model, tea.Tick(8*time.Second, func(time.Time) tea.Msg { return dashboardScanTickMsg{} })
+	case dashboardScanTickMsg:
+		if model.page == pageWatch && !model.watchBusy && model.watchInvite == "" {
+			model.watchBusy = true
+			return model, model.scanIncomingCall()
+		}
+		return model, nil
 	case tea.KeyMsg:
 		if model.page == pageChat {
 			return model.updateChat(message)
 		}
 		if model.page == pageForm {
 			return model.updateForm(message)
+		}
+		if model.page == pageWatch {
+			return model.updateWatch(message)
 		}
 		return model.updateNavigation(message)
 	}
@@ -274,6 +346,9 @@ func (model dashboardModel) updateNavigation(key tea.KeyMsg) (tea.Model, tea.Cmd
 	case "esc", "left":
 		model.page = pageHome
 	case "r":
+		if model.page == pageContacts && len(model.contacts) > 0 {
+			return model, model.startSession("ring", model.contacts[model.selected].ID)
+		}
 		model.statusBusy = true
 		return model, model.refreshStatus()
 	case "a":
@@ -294,7 +369,14 @@ func (model dashboardModel) updateNavigation(key tea.KeyMsg) (tea.Model, tea.Cmd
 			}
 		} else if model.page == pageCalls {
 			if model.callSelected == 0 {
-				model = model.beginForm(formListenPath, "Path to the invite file you received", "call.invite")
+				model.page = pageWatch
+				model.watchStatus = "Starting encrypted inbox scan through Bettor…"
+				model.watchBusy = true
+				model.watchInvite = ""
+				model.watchPeer = ""
+				model.ignoredInvite = ""
+				model.watchContext, model.cancelWatch = context.WithCancel(model.ctx)
+				return model, model.scanIncomingCall()
 			} else {
 				model = model.beginForm(formJoinPath, "Path to the invite file you received", "call.invite")
 			}
@@ -394,6 +476,43 @@ func (model dashboardModel) updateForm(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return model, nil
 }
 
+func (model dashboardModel) updateWatch(key tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch key.String() {
+	case "ctrl+c", "q":
+		model.stopWatching()
+		return model, tea.Quit
+	case "esc", "left":
+		model.stopWatching()
+		model.page = pageCalls
+		model.watchBusy = false
+		return model, nil
+	case "enter":
+		if model.watchInvite != "" {
+			invite := model.watchInvite
+			model.stopWatching()
+			model.watchInvite = ""
+			model.watchBusy = false
+			model.page = pageChat
+			return model, model.startSession("join", invite)
+		}
+	case "d", "n":
+		if model.watchInvite != "" {
+			model.ignoredInvite = model.watchInvite
+			model.watchInvite = ""
+			model.watchPeer = ""
+			model.watchStatus = "Call dismissed. Continuing to scan the DHT…"
+			model.watchBusy = true
+			return model, model.scanIncomingCall()
+		}
+	case "r":
+		if !model.watchBusy {
+			model.watchBusy = true
+			return model, model.scanIncomingCall()
+		}
+	}
+	return model, nil
+}
+
 func (model dashboardModel) createInvite(contactID, path string) tea.Cmd {
 	ctx, socket := model.ctx, model.socket
 	return func() tea.Msg {
@@ -461,6 +580,14 @@ func (model *dashboardModel) closeChat() {
 	}
 }
 
+func (model *dashboardModel) stopWatching() {
+	if model.cancelWatch != nil {
+		model.cancelWatch()
+		model.cancelWatch = nil
+		model.watchContext = nil
+	}
+}
+
 func (model dashboardModel) View() string {
 	width := model.width
 	if width < 68 {
@@ -500,6 +627,8 @@ func (model dashboardModel) View() string {
 		body = model.viewContacts(contentWidth)
 	case pageCalls:
 		body = model.viewCalls(contentWidth)
+	case pageWatch:
+		body = model.viewWatch(contentWidth)
 	case pageForm:
 		body = model.viewForm(contentWidth)
 	case pageChat:
@@ -509,9 +638,11 @@ func (model dashboardModel) View() string {
 	}
 	footer := styleMuted.Render("↑/↓ navigate   Enter select   R refresh   Esc back   Q quit")
 	if model.page == pageContacts {
-		footer = styleMuted.Render("A add contact   C create invite   Enter create invite   Esc back")
+		footer = styleMuted.Render("A add contact   C create invite   R call selected contact   Esc back")
 	} else if model.page == pageCalls {
 		footer = styleMuted.Render("↑/↓ choose   Enter continue   Esc back")
+	} else if model.page == pageWatch {
+		footer = styleMuted.Render("Enter accept call   D dismiss   R scan now   Esc stop scanning")
 	} else if model.page == pageForm {
 		footer = styleMuted.Render("Enter confirm   Esc cancel")
 	} else if model.page == pageChat {
@@ -564,12 +695,12 @@ func (model dashboardModel) viewContacts(width int) string {
 			lines = append(lines, line)
 		}
 	}
-	return styleCard.Width(width).Render(styleBrand.Render("CONTACTS") + "\n\n" + strings.Join(lines, "\n") + "\n\n" + styleMuted.Render("A  add contact     C / Enter  create invite     Esc  back"))
+	return styleCard.Width(width).Render(styleBrand.Render("CONTACTS") + "\n\n" + strings.Join(lines, "\n") + "\n\n" + styleMuted.Render("A  add contact     C  create invite     R  call selected contact"))
 }
 
 func (model dashboardModel) viewCalls(width int) string {
 	options := []string{
-		"Wait for a call",
+		"Scan for incoming calls",
 		"Join a call",
 	}
 	var lines []string
@@ -581,7 +712,23 @@ func (model dashboardModel) viewCalls(width int) string {
 		lines = append(lines, line)
 	}
 	content := styleBrand.Render("CALLS") + "\n\n" + strings.Join(lines, "\n\n") + "\n\n" +
-		styleMuted.Render("Use the invite file you shared or received. Each invite is for one live call.")
+		styleMuted.Render("Incoming calls are checked through Bettor's encrypted DHT inbox. You can also join with a shared invite file.")
+	return styleCard.Width(width).Render(content)
+}
+
+func (model dashboardModel) viewWatch(width int) string {
+	content := styleBrand.Render("INCOMING CALLS") + "\n\n" + styleMuted.Render(model.watchStatus)
+	if model.watchBusy {
+		content += "\n\n" + styleGood.Render("◌  Scanning Bettor DHT through a Relaytor circuit")
+	}
+	if model.watchInvite != "" {
+		peer := model.watchPeer
+		if len(peer) > 46 {
+			peer = peer[:20] + "…" + peer[len(peer)-18:]
+		}
+		content = styleBrand.Render("INCOMING CALL") + "\n\n" + styleBright.Render("Caller  "+peer) + "\n\n" +
+			styleGood.Render("Press Enter to accept") + "\n" + styleMuted.Render("Press D to dismiss this call and keep scanning.")
+	}
 	return styleCard.Width(width).Render(content)
 }
 

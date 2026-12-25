@@ -36,17 +36,19 @@ signalator
 
 The full-screen interface is organized into **Overview**, **Contacts**, and **Calls**. Add people and create invites under Contacts; wait for a call or join one under Calls. Use the arrow keys and Enter, or the number keys on the home screen. Press **Q** to quit. The Bettor node keeps running in the background.
 
+Both people run `signalator id` and exchange IDs over a trusted channel. Save the other person's ID under Contacts. The caller selects that contact and presses **R**; the receiver opens Calls → Scan for incoming calls and presses Enter to accept.
+
 For scripts or terminals without a full-screen interface, the command line remains available:
 
 ```sh
 signalator status
 signalator id
 signalator contact add bob "$BOB_ID"
-signalator invite bob call.invite
-signalator listen call.invite
+signalator ring bob
+signalator incoming
 ```
 
-Alice shares `call.invite` privately. Bob runs `signalator join call.invite`. Once connected, each person can type a message and press Enter. Type `/quit` to disconnect.
+`signalator incoming` checks once and prints a private invite for manual joining. For the interactive accept flow, use the Calls screen. Once connected, each person can type a message and press Enter. Type `/quit` to disconnect.
 
 ## Developer quick start
 

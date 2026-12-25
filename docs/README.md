@@ -27,8 +27,8 @@ Run `signalator status` to see the local contact ID and whether the node current
 Run `signalator` with no command to open the full-screen terminal interface. The home screen shows Bettor API connectivity, Relaytor readiness and your contact ID. Use arrow keys or **J/K** to move, **Enter** to open a screen, **R** to refresh status, and **Q** to quit. The interface has three areas:
 
 - **Overview** shows your local Bettor connection and Relaytor readiness.
-- **Contacts** adds contacts and creates private invite files for a selected contact. Press **A** to add a contact or **C**/**Enter** to create an invite for the selected contact.
-- **Calls** has the two call actions: wait for a call using an invite file, or join a call using an invite file.
+- **Contacts** adds contacts and creates private invite files for a selected contact. Press **A** to add a contact, **C**/**Enter** to create an invite, or **R** to ring the selected contact through their encrypted Bettor DHT inbox.
+- **Calls** can actively scan your encrypted Bettor inbox for incoming calls or join using a shared invite file. The scan repeats until you accept, dismiss, or stop it.
 
 While chatting, press **Enter** to send, **Esc** or type `/quit` to leave. The Bettor node continues running after the Signalator interface closes.
 
@@ -41,10 +41,14 @@ The full-screen interface starts only when standard input and output are termina
 | `signalator contact add NAME ID` | Save a nickname and ID. An existing nickname cannot be overwritten by this command. |
 | `signalator contacts` | List saved aliases and their contact IDs. |
 | `signalator invite CONTACT FILE` | Ask Bettor for an invite for a saved nickname or literal contact ID. Create a new file with owner-only permissions. |
+| `signalator ring CONTACT` | Ring a saved contact through the Relaytor DHT inbox and open a live chat. |
+| `signalator incoming` | Perform one DHT inbox scan and print a matching call invite, if found. |
 | `signalator listen FILE` | Ask Bettor to publish the invite's live offer and wait for the intended contact. |
 | `signalator join FILE` | Ask Bettor to look up an offer and join it. Only the invite recipient can authenticate as the joining contact. |
 
 A conversation is live. Start the listener before joining and create a fresh invite for each call. The joiner can wait for an offer for up to three minutes, and the offer lasts about two minutes once published.
+
+DHT inbox calls use an encrypted record under the recipient's stable Bettor contact ID. The record expires after two minutes and is fetched through a Relaytor circuit. The inbox supports one active call at a time; a newer ring replaces the previous pending request. Update and restart Bettor on both sides to enable DHT inbox calls. Older Bettor workers do not implement the inbox API.
 
 - Bettor defaults to `$XDG_DATA_HOME/bettor/control/relaytor.sock`, or `~/.local/share/bettor/control/relaytor.sock` without an absolute XDG data directory.
 - Set `BETTOR_DATA` to the directory supplied to Bettor's `-data` flag, or use `signalator -socket /path/to/relaytor.sock …`.
@@ -55,7 +59,7 @@ A conversation is live. Start the listener before joining and create a fresh inv
 
 The version 1 wire contract is newline-delimited UTF-8 JSON on a local Unix stream socket. Bettor creates the enclosing control directory with mode `0700` and the socket with mode `0600`. Access grants authority to use that Bettor profile's Relaytor identity.
 
-Each connection starts with one request. `status` and `invite` each return one event, then close.
+Each connection starts with one request. `status`, `invite`, and `incoming` each return one event, then close.
 
 ```json
 {"version":1,"action":"status"}
@@ -63,6 +67,15 @@ Each connection starts with one request. `status` and `invite` each return one e
 {"version":1,"action":"invite","contact":"<recipient-id>"}
 {"version":1,"type":"invite","invite":"<encoded-private-invite>"}
 ```
+
+An incoming call request is one-shot:
+
+```json
+{"version":1,"action":"incoming"}
+{"version":1,"type":"waiting","text":"No incoming calls found"}
+```
+
+When a call is waiting, Bettor returns `{"version":1,"type":"incoming","peer":"<caller-id>","invite":"<private-invite>"}`. An outgoing call starts with `{"version":1,"action":"ring","contact":"<recipient-id>"}` and then uses the regular chat events.
 
 For a chat, send `{"version":1,"action":"listen","invite":"..."}` or use `"join"` for the recipient. The server can emit `waiting` events with a `text` field. Once the authenticated circuit is ready it emits `{"version":1,"type":"connected","peer":"<verified-id>"}`.
 

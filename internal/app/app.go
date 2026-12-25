@@ -26,6 +26,8 @@ const usage = `Usage: signalator [-socket PATH] [-data DIR] COMMAND
   contact add NAME ID          Save a contact locally
   contacts                    List saved contacts
   invite CONTACT FILE          Create a private invite file
+  ring CONTACT                 Call a contact through their Bettor inbox
+  incoming                     Check for a call in your Bettor inbox
   listen FILE                 Publish an offer and wait for the contact
   join FILE                   Find the offer and connect
 
@@ -126,6 +128,42 @@ func Run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 		}
 		fmt.Fprintf(output, "Invite saved to %s\n", args[2])
 		return nil
+	case "ring":
+		if len(args) != 2 {
+			return errors.New("use: signalator ring CONTACT")
+		}
+		contact, err := store.Resolve(args[1])
+		if err != nil {
+			return err
+		}
+		return chat(ctx, *socketPath, api.Request{Action: "ring", Contact: contact}, input, output, diagnostics)
+	case "incoming":
+		if len(args) != 1 {
+			return errors.New("use: signalator incoming")
+		}
+		lookupContext, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		client, err := api.Dial(lookupContext, *socketPath)
+		if err != nil {
+			return err
+		}
+		defer client.Close()
+		if err := client.Send(api.Request{Action: "incoming"}); err != nil {
+			return err
+		}
+		event, err := client.Read()
+		if err == nil && event.Type == "incoming" {
+			fmt.Fprintf(output, "Incoming call from %s\nInvite: %s\n", event.Peer, event.Invite)
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if event.Type == "waiting" {
+			fmt.Fprintln(output, "No incoming calls.")
+			return nil
+		}
+		return errors.New("unexpected Bettor inbox response")
 	case "listen", "join":
 		if len(args) != 2 {
 			return fmt.Errorf("use: signalator %s FILE", args[0])
