@@ -613,13 +613,11 @@ func (model dashboardModel) View() string {
 	id := "not available"
 	if model.statusKnown {
 		id = model.contactID
-		if len(id) > 26 {
-			id = id[:12] + "…" + id[len(id)-10:]
-		}
 	}
 	statusCard := styleCard.Width(contentWidth).Render(lipgloss.JoinVertical(lipgloss.Left,
 		lipgloss.JoinHorizontal(lipgloss.Top, statusText, styleMuted.Render("     "), readiness),
-		styleMuted.Render("YOUR ID  ")+styleBright.Render(id),
+		styleMuted.Render("YOUR CONTACT ID"),
+		styleBright.Render(id),
 	))
 	var body string
 	switch model.page {

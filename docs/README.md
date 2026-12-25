@@ -4,6 +4,8 @@ Signalator is a separate Go application. It connects to an already running local
 
 ## Start Bettor
 
+For a local five-node Docker walkthrough with two Signalator endpoints and three relay candidates, use the [local Relaytor demo](../examples/local-demo/README.md).
+
 Install the current [Bettor release from source](https://github.com/ipelmar/Bettor#quick-install) on both machines. Use a network with Relaytor-capable relays and a reachable bootstrap peer.
 
 If `signalator status` reports that `relaytor.sock` does not exist, the Bettor worker is stopped or is an older build without the local API. Update and restart it from the Bettor checkout:
@@ -20,7 +22,7 @@ Turn on mining with **M** and relay discovery with **V**, then press **Q** to le
 
 The running node keeps the Relaytor API available. Signalator does not start a Bettor worker or require the SOCKS proxy. Wait for Bettor to have a valid relay ticket and enough verified peers. Relaytor uses at least two hops on each side.
 
-Run `signalator status` to see the local contact ID and whether the node currently has an identity and enough known peers. Readiness does not guarantee a route or a working directory relay. If the socket is absent after an upgrade, stop and restart the old Bettor worker so the new binary can create it.
+Run `signalator status` to see the local contact ID and whether the node currently has an identity and enough known peers. The full contact ID is also shown on the Signalator Overview screen; share that value with the other person. A Bettor libp2p peer ID is a different identifier and cannot be added as a Signalator contact. Readiness does not guarantee a route or a working directory relay. If the socket is absent after an upgrade, stop and restart the old Bettor worker so the new binary can create it.
 
 ## Commands and paths
 
@@ -48,7 +50,7 @@ The full-screen interface starts only when standard input and output are termina
 
 A conversation is live. Start the listener before joining and create a fresh invite for each call. The joiner can wait for an offer for up to three minutes, and the offer lasts about two minutes once published.
 
-DHT inbox calls use an encrypted record under the recipient's stable Bettor contact ID. The record expires after two minutes and is fetched through a Relaytor circuit. The inbox supports one active call at a time; a newer ring replaces the previous pending request. Update and restart Bettor on both sides to enable DHT inbox calls. Older Bettor workers do not implement the inbox API.
+DHT inbox calls use an encrypted record under the recipient's stable Bettor contact ID. The record expires after two minutes and is fetched through a Relaytor circuit. The inbox supports one active call at a time; a newer ring replaces the previous pending request. Update and restart Bettor on both endpoints and DHT relay nodes. Older Bettor workers do not implement the inbox API or recognize its DHT namespace.
 
 - Bettor defaults to `$XDG_DATA_HOME/bettor/control/relaytor.sock`, or `~/.local/share/bettor/control/relaytor.sock` without an absolute XDG data directory.
 - Set `BETTOR_DATA` to the directory supplied to Bettor's `-data` flag, or use `signalator -socket /path/to/relaytor.sock …`.
