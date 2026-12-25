@@ -307,16 +307,16 @@ func (model dashboardModel) activateMenu() (tea.Model, tea.Cmd) {
 		return model, model.loadContacts()
 	case 2:
 		model.contactName = ""
-		model.beginForm(formContactName, "Choose a nickname for this contact", "alice")
+		model = model.beginForm(formContactName, "Choose a nickname for this contact", "alice")
 	case 3:
 		model.picking = true
 		model.page = pageContacts
 		model.notice = "Select a contact and press Enter to create an invite."
 		return model, model.loadContacts()
 	case 4:
-		model.beginForm(formListenPath, "Path to the invite file you received", "call.invite")
+		model = model.beginForm(formListenPath, "Path to the invite file you received", "call.invite")
 	case 5:
-		model.beginForm(formJoinPath, "Path to the invite file you received", "call.invite")
+		model = model.beginForm(formJoinPath, "Path to the invite file you received", "call.invite")
 	}
 	return model, nil
 }
