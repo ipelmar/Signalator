@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-Signalator is a terminal chat client built on the [Relaytor Go library](https://github.com/ipelmar/Relaytor), which uses a local [Bettor](https://github.com/ipelmar/Bettor) node for its network paths. Save a contact by Relaytor ID, share a private invite, and exchange live messages over encrypted circuits.
+Signalator is a terminal chat client built on the [Relaytor Go library](https://github.com/ipelmar/Relaytor), which uses a local [Bettor](https://github.com/ipelmar/Bettor) node for its network paths. Save a contact by Relaytor ID, share a private invite, and exchange live messages over encrypted circuits. Relaytor maintains standby paths and recovers the session after route failures.
 
 ## Features
 
@@ -29,7 +29,8 @@ In Terminal 2, install and run Signalator:
 ```sh
 git clone https://github.com/ipelmar/Signalator.git
 cd Signalator
-go install ./cmd/signalator
+./scripts/install.sh
+export PATH="$HOME/.local/bin:$PATH"
 export PATH="$(go env GOPATH)/bin:$PATH"
 signalator
 ```
@@ -58,7 +59,7 @@ Signalator depends on the Relaytor Go module for contact validation, call setup,
 
 ```sh
 go test -race ./...
-go build -o bin/signalator ./cmd/signalator
+./scripts/build.sh
 ```
 
 See the [technical guide](docs/README.md) for starting Bettor, configuring the socket, the API contract, tests, and privacy limits.

@@ -3,8 +3,10 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/ipelmar/Relaytor/src/relaytor"
 	"net"
 	"os"
 	"path/filepath"
@@ -12,7 +14,7 @@ import (
 	"testing"
 )
 
-const fakeRelaytorAPIVersion = 2
+const fakeRelaytorAPIVersion = 3
 
 type fakeRelaytorRequest struct {
 	Version int    `json:"version"`
@@ -41,12 +43,16 @@ func fakeInvite() string {
 func TestContactAndInviteFile(t *testing.T) {
 	data := t.TempDir()
 	id := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
-	invite := fakeInvite()
+	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{11}, 32))
+	localID := base64.RawURLEncoding.EncodeToString(key.Public().(ed25519.PublicKey))
 	socketDirectory, err := os.MkdirTemp("", "signalator-test.")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(socketDirectory) })
+	if err := os.WriteFile(filepath.Join(socketDirectory, "relaytor.seed"), key.Seed(), 0600); err != nil {
+		t.Fatal(err)
+	}
 	socket := filepath.Join(socketDirectory, "node.sock")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
@@ -55,7 +61,7 @@ func TestContactAndInviteFile(t *testing.T) {
 	defer listener.Close()
 	requests := make(chan fakeRelaytorRequest, 2)
 	go func() {
-		for range 2 {
+		for range 1 {
 			conn, err := listener.Accept()
 			if err != nil {
 				return
@@ -71,7 +77,7 @@ func TestContactAndInviteFile(t *testing.T) {
 					event.Ready = true
 				} else {
 					event.Type = "invite"
-					event.Invite = invite
+					event.Invite = fakeInvite()
 				}
 				_ = json.NewEncoder(conn).Encode(event)
 			}
@@ -83,7 +89,7 @@ func TestContactAndInviteFile(t *testing.T) {
 		output.Reset()
 		return Run(context.Background(), append([]string{"-socket", socket, "-data", data}, args...), strings.NewReader(""), &output, &diagnostics)
 	}
-	if err := run("id"); err != nil || strings.TrimSpace(output.String()) != id {
+	if err := run("id"); err != nil || strings.TrimSpace(output.String()) != localID {
 		t.Fatalf("id produced %q, error %v", output.String(), err)
 	}
 	if request := <-requests; request.Version != fakeRelaytorAPIVersion || request.Action != "status" {
@@ -102,9 +108,7 @@ func TestContactAndInviteFile(t *testing.T) {
 	if err := run("invite", "friend", file); err != nil {
 		t.Fatal(err)
 	}
-	if request := <-requests; request.Action != "invite" || request.Contact != id {
-		t.Fatalf("nickname resolution returned unexpected request: %+v", request)
-	}
+
 	info, err := os.Stat(file)
 	if err != nil {
 		t.Fatal(err)
@@ -112,10 +116,11 @@ func TestContactAndInviteFile(t *testing.T) {
 	if info.Mode().Perm() != 0600 {
 		t.Fatalf("invite mode = %o", info.Mode().Perm())
 	}
-	if got, err := readInvite(file); err != nil || got != invite {
+	got, err := readInvite(file)
+	if _, parseErr := relaytor.ParseInvite(got); err != nil || parseErr != nil {
 		t.Fatalf("unexpected invite file: %v", err)
 	}
-	if err := writePrivateFile(file, invite); err == nil {
+	if err := writePrivateFile(file, got); err == nil {
 		t.Fatal("overwrote existing invite")
 	}
 }

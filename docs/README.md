@@ -1,6 +1,6 @@
 # Signalator technical guide
 
-Signalator is a separate Go application. It uses the Relaytor Go module, which connects to an already running local Bettor node over an owner-only Unix socket. Signalator has no dependency on Bettor's Go packages. Bettor owns the overlay identity, discovery, circuits, and end-to-end authenticated transport; Relaytor provides the application-facing contact and raw-stream API.
+Signalator is a separate Go application. It uses the Relaytor Go module, which connects to an already running local Bettor node over an owner-only Unix socket. Signalator has no dependency on Bettor's Go packages. Bettor owns work identities, peer discovery, circuits, and directory primitives. Relaytor owns contact identities, authenticated encryption, ordered byte streams, and path recovery. Signalator owns chat input, display, and the address book.
 
 ## Start Bettor
 
@@ -38,54 +38,46 @@ The full-screen interface starts only when standard input and output are termina
 
 | Command | Behavior |
 | --- | --- |
-| `signalator id` | Print the local Bettor contact ID. Share it over a trusted channel. |
+| `signalator id` | Print the local Relaytor contact ID. Share it over a trusted channel. |
 | `signalator status` | Show the local contact ID and Relaytor readiness. |
 | `signalator contact add NAME ID` | Save a nickname and ID. An existing nickname cannot be overwritten by this command. |
 | `signalator contacts` | List saved aliases and their contact IDs. |
-| `signalator invite CONTACT FILE` | Ask Bettor for an invite for a saved nickname or literal contact ID. Create a new file with owner-only permissions. |
+| `signalator invite CONTACT FILE` | Create a Relaytor invite for a saved nickname or literal contact ID. Create a new file with owner-only permissions. |
 | `signalator ring CONTACT` | Ring a saved contact through the Relaytor DHT inbox and open a live chat. |
 | `signalator incoming` | Perform one DHT inbox scan and print a matching call invite, if found. |
-| `signalator listen FILE` | Ask Bettor to publish the invite's live offer and wait for the intended contact. |
-| `signalator join FILE` | Ask Bettor to look up an offer and join it. Only the invite recipient can authenticate as the joining contact. |
+| `signalator listen FILE` | Ask Relaytor to publish prepared receive routes and wait for the intended contact. |
+| `signalator join FILE` | Ask Relaytor to look up receive routes and join it. Only the invite recipient can authenticate as the joining contact. |
 
 A conversation is live. Start the listener before joining and create a fresh invite for each call. The joiner can wait for an offer for up to three minutes, and the offer lasts about two minutes once published.
 
-DHT inbox calls use an encrypted record under the recipient's stable Bettor contact ID. The record expires after two minutes and is fetched through a Relaytor circuit. The inbox supports one active call at a time; a newer ring replaces the previous pending request. Update and restart Bettor on both endpoints and DHT relay nodes. Older Bettor workers do not implement the inbox API or recognize its DHT namespace.
+DHT inbox calls use an encrypted record under the recipient's stable Relaytor contact ID. The record expires after two minutes and is fetched through a Relaytor circuit. The inbox supports one active call at a time; a newer ring replaces the previous pending request. Update and restart Bettor on both endpoints and DHT relay nodes. Older Bettor workers must be upgraded to the version 3 circuit API.
 
 - Bettor defaults to `$XDG_DATA_HOME/bettor/control/relaytor.sock`, or `~/.local/share/bettor/control/relaytor.sock` without an absolute XDG data directory.
 - Set `BETTOR_DATA` to the directory supplied to Bettor's `-data` flag, or use `signalator -socket /path/to/relaytor.sock …`.
 - Signalator stores contacts under `$XDG_DATA_HOME/signalator/contacts`, or `~/.local/share/signalator/contacts`. Pass `-data DIR` to choose a different Signalator data directory. It is separate from Bettor's data.
 - Signalator flags go before the command. Invite files may be copied over a channel you trust. Keep them private.
 
-## Relaytor library and Bettor local API
+## Relaytor library and recovery
 
-Signalator uses the public [`github.com/ipelmar/Relaytor`](https://github.com/ipelmar/Relaytor) Go module. It exposes contact IDs, invite handling, call setup, and a `net.Conn`-compatible raw byte stream. Applications use `relaytor.Client` and do not implement the local wire protocol themselves.
+The Go import is `github.com/ipelmar/Relaytor/src/relaytor`. Signalator calls `Status`, `CreateInvite`, `Incoming`, `Call`, `Listen`, and `Accept`. Successful calls return a `Session` implementing `net.Conn`.
 
-Bettor keeps its local API on `<node-data>/control/relaytor.sock`. The enclosing control directory uses mode `0700` and the socket mode `0600`; access grants authority to use that Bettor profile's Relaytor identity. API version 2 uses newline-delimited JSON control frames and bounded base64 data frames. The Relaytor library presents those frames as an ordinary bidirectional `net.Conn`, so application data can contain arbitrary bytes, including NULs and newlines.
+Relaytor prepares three paths per direction before returning a session. Each sending path traverses an outgoing Bettor circuit and the peer's prepared receive chain. The chat interface reports when standby paths are ready, being restored, or when the connection is recovering. Signalator keeps the same session handle while Relaytor replaces broken routes and retransmits unacknowledged data without duplicate delivery.
 
-```json
-{"version":2,"action":"ring","contact":"<relaytor-contact-id>"}
-{"version":2,"type":"waiting","text":"Building Relaytor circuit"}
-{"version":2,"type":"connected","peer":"<relaytor-contact-id>"}
-{"version":2,"action":"data","data":"<base64url-bytes>"}
-{"version":2,"type":"data","data":"<base64url-bytes>"}
-```
+Update and restart Bettor before using this release: it requires the **version 3 primitive API**, not the old contact-level socket protocol. Existing contact IDs are preserved by using the previous `relaytor.seed` file. Relaytor reads the seed directly; Bettor no longer loads it. The chat process therefore needs read access to the data directory, normally provided by running both under the same user. Custom integrations can set `Client.IdentityPath`.
 
-Version 2 also supports `status`, `invite`, and one-shot `incoming` requests. Calls use `ring`; shared-invite sessions use `listen` or `join`. The peer is authenticated before the `connected` response. Closing the local socket closes the session stream. Bettor keeps version 1 for compatibility with older clients.
-
-The public Relaytor API intentionally does not expose peer paths, meeting relay details, or the local wire frames. A `relaytor.Session` implements `Read`, `Write`, `Close`, and deadline methods from `net.Conn`.
+State is held in memory. Process restarts require a new call. When all paths remain unavailable for 90 seconds, the session fails. Independent circuits can share relays; three routes do not guarantee three independent failures. See the [Relaytor guide](https://github.com/ipelmar/Relaytor/blob/main/docs/README.md).
 
 ## Development and tests
 
-- `cmd/signalator/` contains the executable.
-- `internal/app/` handles CLI commands and conversation display.
+- `src/cmd/signalator/` contains the executable.
+- `src/internal/app/` handles CLI commands and conversation display.
 - The Relaytor Go module provides Signalator's Bettor socket client and byte-stream session.
-- `internal/contacts/` stores the address book.
+- `src/internal/contacts/` stores the address book.
 
-Run `go test -race ./...` for Signalator's tests. Bettor's optional cross-project test launches two Signalator binaries and passes messages through the Relaytor library, two Bettor circuits, and a real Kademlia DHT over simulated links.
+Run `./scripts/test.sh` for Signalator's tests. Bettor's optional cross-project test launches two Signalator binaries and passes messages through the Relaytor library, two Bettor circuits, and a real Kademlia DHT over simulated links.
 
 ```sh
-go build -o /tmp/signalator ./cmd/signalator
+go build -o /tmp/signalator ./src/cmd/signalator
 cd ../bettor
 BETTOR_TEST_SIGNALATOR=/tmp/signalator ./scripts/test.sh -run TestSignalatorCLIOverRelaytor
 ```
@@ -94,4 +86,4 @@ Set `BETTOR_TEST_RANDOMX=1` on that test to use native RandomX at the simulation
 
 ## Privacy and scope
 
-Signalator currently supports one live conversation per invocation. Offline delivery, group chat, attachments, multi-device sync, and message history are outside this version. Bettor's end-to-end Relaytor TLS protects messages on the overlay. This local node can read them. Its entry relays see the IP addresses of their direct peers, and a meeting relay can observe the joined circuits and their timing. See [Bettor's Relaytor design](https://github.com/ipelmar/Bettor/blob/main/docs/README.md#relaytor-private-contacts).
+Signalator currently supports one live conversation per invocation. Offline delivery, group chat, attachments, multi-device sync, and message history are outside this version. Relaytor's end-to-end TLS protects messages before they reach Bettor. The chat process holds the keys; the Bettor primitive stream carries ciphertext. Each entry relay sees the network address of its direct peer, and relays on attached paths may correlate timing. The contact ID API does not expose the other endpoint's IP. See [Relaytor's privacy and limits](https://github.com/ipelmar/Relaytor/blob/main/docs/README.md#privacy-and-limitations).

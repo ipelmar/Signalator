@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,8 +16,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/ipelmar/Relaytor"
-	"github.com/ipelmar/Signalator/internal/contacts"
+	"github.com/ipelmar/Relaytor/src/relaytor"
+	"github.com/ipelmar/Signalator/src/internal/contacts"
 )
 
 const usage = `Usage: signalator [-socket PATH] [-data DIR] COMMAND
@@ -274,6 +275,7 @@ func exchangeMessages(ctx context.Context, cancel context.CancelFunc, session *r
 			}
 			message := scanner.Text()
 			if message == "/quit" {
+				session.Close()
 				cancel()
 				return
 			}
@@ -298,6 +300,7 @@ func exchangeMessages(ctx context.Context, cancel context.CancelFunc, session *r
 			cancel()
 			return
 		}
+		session.Close()
 		cancel()
 	}()
 	messageScanner := bufio.NewScanner(session)
@@ -313,7 +316,7 @@ func exchangeMessages(ctx context.Context, cancel context.CancelFunc, session *r
 				return err
 			default:
 			}
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return nil
 			}
 			return err

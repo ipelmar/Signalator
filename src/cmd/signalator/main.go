@@ -7,7 +7,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/ipelmar/Signalator/internal/app"
+	"github.com/ipelmar/Signalator/src/internal/app"
 )
 
 func main() {

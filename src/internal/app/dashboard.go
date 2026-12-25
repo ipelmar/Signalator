@@ -12,8 +12,8 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/ipelmar/Relaytor"
-	"github.com/ipelmar/Signalator/internal/contacts"
+	"github.com/ipelmar/Relaytor/src/relaytor"
+	"github.com/ipelmar/Signalator/src/internal/contacts"
 )
 
 type dashboardPage uint8
@@ -108,6 +108,11 @@ type dashboardIncomingMsg struct {
 }
 
 type dashboardScanTickMsg struct{}
+type dashboardSessionHealthMsg struct{ session *relaytor.Session }
+
+func sessionHealthTick(session *relaytor.Session) tea.Cmd {
+	return tea.Tick(time.Second, func(time.Time) tea.Msg { return dashboardSessionHealthMsg{session} })
+}
 
 var (
 	styleBrand    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#C9A7FF"))
@@ -297,7 +302,20 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		model.chatScanner = bufio.NewScanner(message.session)
 		model.chatScanner.Buffer(make([]byte, 4096), 64<<10)
 		model.page = pageChat
-		return model, tea.Batch(focusCommand, model.readSession())
+		return model, tea.Batch(focusCommand, model.readSession(), sessionHealthTick(model.client))
+	case dashboardSessionHealthMsg:
+		if message.session != model.client || model.client == nil {
+			return model, nil
+		}
+		status := model.client.PathStatus()
+		if status.Incoming == 0 || status.Outgoing == 0 {
+			model.chatState = "Recovering connection…"
+		} else if status.Incoming < 3 || status.Outgoing < 3 {
+			model.chatState = "Connected · restoring standby routes"
+		} else {
+			model.chatState = "Secure session · two standby paths ready"
+		}
+		return model, sessionHealthTick(model.client)
 	case dashboardSessionEventMsg:
 		if model.page != pageChat || model.client == nil {
 			return model, nil
@@ -620,14 +638,15 @@ func appendBounded(lines []string, line string) []string {
 }
 
 func (model *dashboardModel) closeChat() {
-	if model.sessionCancel != nil {
-		model.sessionCancel()
-		model.sessionCancel = nil
-	}
 	if model.client != nil {
 		_ = model.client.Close()
 		model.client = nil
 	}
+	if model.sessionCancel != nil {
+		model.sessionCancel()
+		model.sessionCancel = nil
+	}
+
 	model.chatScanner = nil
 	model.input.Blur()
 }
