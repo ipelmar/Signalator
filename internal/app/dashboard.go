@@ -158,13 +158,19 @@ func (model dashboardModel) loadContacts() tea.Cmd {
 	}
 }
 
-func (model dashboardModel) startSession(action, invite string) tea.Cmd {
+func (model dashboardModel) startSession(action, value string) tea.Cmd {
 	return func() tea.Msg {
 		client, err := api.Dial(model.ctx, model.socket)
 		if err != nil {
 			return dashboardSessionStartMsg{err: err}
 		}
-		if err := client.Send(api.Request{Action: action, Invite: invite}); err != nil {
+		request := api.Request{Action: action}
+		if action == "ring" {
+			request.Contact = value
+		} else {
+			request.Invite = value
+		}
+		if err := client.Send(request); err != nil {
 			client.Close()
 			return dashboardSessionStartMsg{err: err}
 		}
