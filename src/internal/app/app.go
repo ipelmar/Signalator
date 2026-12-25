@@ -23,7 +23,7 @@ import (
 const usage = `Usage: signalator [-socket PATH] [-data DIR] COMMAND
 
   status                      Show Bettor readiness
-  id                          Print your Bettor contact ID
+  id                          Print your Relaytor contact ID
   contact add NAME ID          Save a contact locally
   contacts                    List saved contacts
   invite CONTACT FILE          Create a private invite file
@@ -45,14 +45,14 @@ func defaultPaths() (socket, data string) {
 	if bettorData == "" {
 		bettorData = filepath.Join(root, "bettor")
 	}
-	return filepath.Join(bettorData, "control", "relaytor.sock"), filepath.Join(root, "signalator")
+	return filepath.Join(bettorData, "control", "circuits.sock"), filepath.Join(root, "signalator")
 }
 
 func Run(ctx context.Context, args []string, input io.Reader, output, diagnostics io.Writer) error {
 	socket, data := defaultPaths()
 	flags := flag.NewFlagSet("signalator", flag.ContinueOnError)
 	flags.SetOutput(diagnostics)
-	socketPath := flags.String("socket", socket, "Bettor Relaytor Unix socket")
+	socketPath := flags.String("socket", socket, "Bettor circuit Unix socket")
 	dataDirectory := flags.String("data", data, "Signalator data directory")
 	flags.Usage = func() { fmt.Fprint(diagnostics, usage) }
 	if err := flags.Parse(args); err != nil {

@@ -8,7 +8,7 @@ For a local five-node Docker walkthrough with two Signalator endpoints and three
 
 Install the current [Bettor release from source](https://github.com/ipelmar/Bettor#quick-install) on both machines. Use a network with Relaytor-capable relays and a reachable bootstrap peer.
 
-If `signalator status` reports that `relaytor.sock` does not exist, the Bettor worker is stopped or is an older build without the local API. Update and restart it from the Bettor checkout:
+If `signalator status` reports that `circuits.sock` does not exist, the Bettor worker is stopped or is an older build without the local API. Update and restart it from the Bettor checkout:
 
 ```sh
 cd ~/bettor
@@ -18,7 +18,7 @@ bettor -stop
 bettor -interactive -bootstrap "$BETTOR_SEED"
 ```
 
-Turn on mining with **M** and relay discovery with **V**, then press **Q** to leave the dashboard while the node keeps running. Use the same `-data` path as before if your Bettor node uses a custom data directory. Start Signalator in another terminal. If Bettor is using a custom data directory, point Signalator at its socket with `signalator -socket /path/to/bettor/control/relaytor.sock status`.
+Turn on mining with **M** and relay discovery with **V**, then press **Q** to leave the dashboard while the node keeps running. Use the same `-data` path as before if your Bettor node uses a custom data directory. Start Signalator in another terminal. If Bettor is using a custom data directory, point Signalator at its socket with `signalator -socket /path/to/bettor/control/circuits.sock status`.
 
 The running node keeps the Bettor local stream API available. Signalator does not start a Bettor worker or require the SOCKS proxy. Wait for Bettor to have a valid relay ticket and enough verified peers. Relaytor uses at least two hops on each side.
 
@@ -52,8 +52,8 @@ A conversation is live. Start the listener before joining and create a fresh inv
 
 DHT inbox calls use an encrypted record under the recipient's stable Relaytor contact ID. The record expires after two minutes and is fetched through a Relaytor circuit. The inbox supports one active call at a time; a newer ring replaces the previous pending request. Update and restart Bettor on both endpoints and DHT relay nodes. Older Bettor workers must be upgraded to the version 3 circuit API.
 
-- Bettor defaults to `$XDG_DATA_HOME/bettor/control/relaytor.sock`, or `~/.local/share/bettor/control/relaytor.sock` without an absolute XDG data directory.
-- Set `BETTOR_DATA` to the directory supplied to Bettor's `-data` flag, or use `signalator -socket /path/to/relaytor.sock …`.
+- Bettor defaults to `$XDG_DATA_HOME/bettor/control/circuits.sock`, or `~/.local/share/bettor/control/circuits.sock` without an absolute XDG data directory.
+- Set `BETTOR_DATA` to the directory supplied to Bettor's `-data` flag, or use `signalator -socket /path/to/circuits.sock …`.
 - Signalator stores contacts under `$XDG_DATA_HOME/signalator/contacts`, or `~/.local/share/signalator/contacts`. Pass `-data DIR` to choose a different Signalator data directory. It is separate from Bettor's data.
 - Signalator flags go before the command. Invite files may be copied over a channel you trust. Keep them private.
 

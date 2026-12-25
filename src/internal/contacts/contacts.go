@@ -74,7 +74,7 @@ func (store Store) Resolve(nameOrID string) (string, error) {
 // Add stores a contact without silently replacing an existing identity.
 func (store Store) Add(contact Contact) error {
 	if !namePattern.MatchString(contact.Name) || !ValidID(contact.ID) {
-		return errors.New("invalid nickname or Bettor contact ID")
+		return errors.New("invalid nickname or Relaytor contact ID")
 	}
 	if err := os.MkdirAll(store.Directory, 0700); err != nil {
 		return err

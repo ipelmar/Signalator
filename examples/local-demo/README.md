@@ -61,11 +61,11 @@ Open Alice and Bob in separate host terminals with `demo.sh ui alice` and
 `demo.sh up` and can be copied from here:
 
 ```sh
-signalator -socket "$PWD/examples/local-demo/state/alice/control/relaytor.sock" -data "$PWD/examples/local-demo/state/signalator-alice"
+signalator -socket "$PWD/examples/local-demo/state/alice/control/circuits.sock" -data "$PWD/examples/local-demo/state/signalator-alice"
 ```
 
 ```sh
-signalator -socket "$PWD/examples/local-demo/state/bob/control/relaytor.sock" -data "$PWD/examples/local-demo/state/signalator-bob"
+signalator -socket "$PWD/examples/local-demo/state/bob/control/circuits.sock" -data "$PWD/examples/local-demo/state/signalator-bob"
 ```
 
 Use the **Overview** screen to copy each contact ID. In Alice's Signalator, add Bob's ID under **Contacts** and press **R** on Bob. In Bob's Signalator, open **Calls → Scan for incoming calls**, then press **Enter** when Alice's call appears. The call notice is polled through Bettor circuits, and accepting builds the regular two-sided Relaytor call.

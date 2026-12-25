@@ -501,7 +501,7 @@ func (model dashboardModel) updateForm(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return model, nil
 		}
 		model.contactName = value
-		model = model.beginForm(formContactID, "Paste the contact's Bettor ID", "")
+		model = model.beginForm(formContactID, "Paste the contact's Relaytor ID", "")
 		return model, nil
 	case formContactID:
 		if err := model.store.Add(contacts.Contact{Name: model.contactName, ID: value}); err != nil {
@@ -669,7 +669,7 @@ func (model dashboardModel) View() string {
 		contentWidth = 118
 	}
 	brand := styleBrand.Render(" S I G N A L A T O R ")
-	header := lipgloss.JoinHorizontal(lipgloss.Center, brand, styleMuted.Render("  /  private conversations over Bettor Relaytor"))
+	header := lipgloss.JoinHorizontal(lipgloss.Center, brand, styleMuted.Render("  /  private conversations over Relaytor over Bettor"))
 	statusText := styleBad.Render("● OFFLINE")
 	if model.statusKnown {
 		statusText = styleGood.Render("● BETTOR ONLINE")
@@ -808,7 +808,7 @@ func (model dashboardModel) viewForm(width int) string {
 	case formContactName:
 		title, help = "ADD A CONTACT", "Pick a short name you'll recognize."
 	case formContactID:
-		title, help = "CONTACT ID", "Paste the Bettor ID your contact shared with you."
+		title, help = "CONTACT ID", "Paste the Relaytor ID your contact shared with you."
 	case formInvitePath:
 		title, help = "CREATE PRIVATE INVITE", "This file contains a secret. Share it only with the selected contact."
 	case formListenPath:

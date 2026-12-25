@@ -154,10 +154,10 @@ up() {
     cat <<EOF
 
 Open Alice's Signalator:
-  signalator -socket "$state/alice/control/relaytor.sock" -data "$state/signalator-alice"
+  signalator -socket "$state/alice/control/circuits.sock" -data "$state/signalator-alice"
 
 Open Bob's Signalator in another terminal:
-  signalator -socket "$state/bob/control/relaytor.sock" -data "$state/signalator-bob"
+  signalator -socket "$state/bob/control/circuits.sock" -data "$state/signalator-bob"
 
 Share the IDs shown in each Overview. Add the other ID under Contacts, press R
 on the caller's contact, then choose Calls → Scan for incoming calls on Bob.
@@ -228,7 +228,7 @@ case "${1:-help}" in
             exit 1
         }
         exec signalator \
-            -socket "$state/$endpoint/control/relaytor.sock" \
+            -socket "$state/$endpoint/control/circuits.sock" \
             -data "$state/signalator-$endpoint"
         ;;
     shell)
