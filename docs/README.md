@@ -74,7 +74,7 @@ State is held in memory. Process restarts require a new call. When all paths rem
 - The Relaytor Go module provides Signalator's Bettor socket client and byte-stream session.
 - `src/internal/contacts/` stores the address book.
 
-Run `./scripts/test.sh` for Signalator's tests. Bettor's optional cross-project test launches two Signalator binaries and passes messages through the Relaytor library, two Bettor circuits, and a real Kademlia DHT over simulated links.
+Tests live in `tests/testdata/`. Run `./scripts/test.sh` for Signalator's tests; the script maps them into the app package with a temporary Go overlay. Plain `go test ./...` does not include these files. Bettor's optional cross-project test launches two Signalator binaries and passes messages through the Relaytor library, two Bettor circuits, and a real Kademlia DHT over simulated links.
 
 ```sh
 go build -o /tmp/signalator ./src/cmd/signalator
