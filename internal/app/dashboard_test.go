@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/ipelmar/Signalator/internal/api"
 )
 
@@ -57,8 +58,18 @@ func TestDashboardSessionUsesContactForRingAndInviteForJoin(t *testing.T) {
 		if !ok || message.err != nil || message.client == nil {
 			t.Fatalf("start %s session: %+v", testCase.action, message)
 		}
+		if testCase.action == "ring" {
+			model.input = textinput.New()
+			updated, _ := model.Update(message)
+			model = updated.(dashboardModel)
+			if !model.input.Focused() {
+				t.Fatal("chat input was not focused after starting a ring")
+			}
+			model.closeChat()
+		} else {
+			message.client.Close()
+		}
 		request := <-requests
-		message.client.Close()
 		if request.Action != testCase.action || request.Contact != testCase.contact || request.Invite != testCase.invite {
 			t.Fatalf("%s request = %+v, want contact %q and invite %q", testCase.action, request, testCase.contact, testCase.invite)
 		}
@@ -67,5 +78,14 @@ func TestDashboardSessionUsesContactForRingAndInviteForJoin(t *testing.T) {
 	case err := <-serverErrors:
 		t.Fatal(err)
 	default:
+	}
+}
+
+func TestDashboardIgnoresReadErrorAfterClosingChat(t *testing.T) {
+	model := dashboardModel{page: pageHome, notice: "Chat closed."}
+	updated, _ := model.Update(dashboardSessionEventMsg{err: context.Canceled})
+	model = updated.(dashboardModel)
+	if model.notice != "Chat closed." || model.page != pageHome {
+		t.Fatalf("late read error changed the closed chat state: page=%d notice=%q", model.page, model.notice)
 	}
 }

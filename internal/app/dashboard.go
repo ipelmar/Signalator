@@ -239,9 +239,14 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		model.client = message.client
 		model.chatState = "Finding your contact through Relaytor…"
 		model.chatLines = nil
+		model.input.Reset()
+		focusCommand := model.input.Focus()
 		model.page = pageChat
-		return model, model.readSession()
+		return model, tea.Batch(focusCommand, model.readSession())
 	case dashboardSessionEventMsg:
+		if model.page != pageChat || model.client == nil {
+			return model, nil
+		}
 		if message.err != nil {
 			if model.ctx.Err() != nil {
 				return model, tea.Quit
@@ -584,6 +589,7 @@ func (model *dashboardModel) closeChat() {
 		_ = model.client.Close()
 		model.client = nil
 	}
+	model.input.Blur()
 }
 
 func (model *dashboardModel) stopWatching() {
