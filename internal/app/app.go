@@ -59,6 +59,9 @@ func Run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 		return err
 	}
 	args = flags.Args()
+	if len(args) == 0 && terminalAttached(input, output) {
+		return runDashboard(ctx, *socketPath, *dataDirectory, input, output, diagnostics)
+	}
 	if len(args) == 0 || args[0] == "help" {
 		fmt.Fprint(output, usage)
 		return nil
@@ -135,6 +138,17 @@ func Run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 	default:
 		return fmt.Errorf("unknown command %q (run signalator help)", args[0])
 	}
+}
+
+func terminalAttached(input io.Reader, output io.Writer) bool {
+	inFile, inputIsFile := input.(*os.File)
+	outFile, outputIsFile := output.(*os.File)
+	if !inputIsFile || !outputIsFile {
+		return false
+	}
+	inInfo, inErr := inFile.Stat()
+	outInfo, outErr := outFile.Stat()
+	return inErr == nil && outErr == nil && inInfo.Mode()&os.ModeCharDevice != 0 && outInfo.Mode()&os.ModeCharDevice != 0
 }
 
 func exchange(parent context.Context, socket string, request api.Request, expected string) (api.Event, error) {

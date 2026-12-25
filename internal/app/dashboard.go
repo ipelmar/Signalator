@@ -1,0 +1,611 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/ipelmar/Signalator/internal/api"
+	"github.com/ipelmar/Signalator/internal/contacts"
+)
+
+type dashboardPage uint8
+
+const (
+	pageHome dashboardPage = iota
+	pageContacts
+	pageForm
+	pageChat
+)
+
+type dashboardForm uint8
+
+const (
+	formNone dashboardForm = iota
+	formContactName
+	formContactID
+	formInvitePath
+	formListenPath
+	formJoinPath
+)
+
+type dashboardModel struct {
+	ctx          context.Context
+	socket       string
+	store        contacts.Store
+	page         dashboardPage
+	form         dashboardForm
+	input        textinput.Model
+	formPrompt   string
+	contactName  string
+	contacts     []contacts.Contact
+	selected     int
+	picking      bool
+	menuSelected int
+	width        int
+	height       int
+	contactID    string
+	ready        bool
+	statusKnown  bool
+	statusBusy   bool
+	notice       string
+	client       *api.Client
+	chatPeer     string
+	chatState    string
+	chatLines    []string
+}
+
+type dashboardStatusMsg struct {
+	event api.Event
+	err   error
+}
+
+type dashboardContactsMsg struct {
+	contacts []contacts.Contact
+	err      error
+}
+
+type dashboardSessionStartMsg struct {
+	client *api.Client
+	err    error
+}
+
+type dashboardSessionEventMsg struct {
+	event api.Event
+	err   error
+}
+
+type dashboardNoticeMsg string
+
+var (
+	styleBrand    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#C9A7FF"))
+	styleMuted    = lipgloss.NewStyle().Foreground(lipgloss.Color("#85839A"))
+	styleBright   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#F4F1FA"))
+	styleGood     = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#6DE3B0"))
+	styleBad      = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#FF718A"))
+	styleCard     = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#49445B")).Padding(1, 2)
+	styleSelected = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#E7D8FF")).Background(lipgloss.Color("#342849")).Padding(0, 1)
+	styleKey      = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#BFA1F7"))
+)
+
+var dashboardMenu = []string{
+	"Overview",
+	"Contacts",
+	"Add a contact",
+	"Create an invite",
+	"Wait for a call",
+	"Join a call",
+}
+
+func runDashboard(ctx context.Context, socket, data string, input io.Reader, output, diagnostics io.Writer) error {
+	textField := textinput.New()
+	textField.Prompt = "  › "
+	textField.CharLimit = 1024
+	model := dashboardModel{
+		ctx:       ctx,
+		socket:    socket,
+		store:     contacts.Store{Directory: filepath.Join(data, "contacts")},
+		page:      pageHome,
+		input:     textField,
+		chatState: "Not connected",
+	}
+	program := tea.NewProgram(model, tea.WithAltScreen(), tea.WithInput(input), tea.WithOutput(output))
+	_, err := program.Run()
+	if err != nil {
+		fmt.Fprintln(diagnostics, "Signalator UI stopped:", err)
+	}
+	return err
+}
+
+func (model dashboardModel) Init() tea.Cmd {
+	return tea.Batch(model.refreshStatus(), model.loadContacts())
+}
+
+func (model dashboardModel) refreshStatus() tea.Cmd {
+	return func() tea.Msg {
+		event, err := exchange(model.ctx, model.socket, api.Request{Action: "status"}, "status")
+		return dashboardStatusMsg{event: event, err: err}
+	}
+}
+
+func (model dashboardModel) loadContacts() tea.Cmd {
+	return func() tea.Msg {
+		entries, err := model.store.List()
+		return dashboardContactsMsg{contacts: entries, err: err}
+	}
+}
+
+func (model dashboardModel) startSession(action, invite string) tea.Cmd {
+	return func() tea.Msg {
+		client, err := api.Dial(model.ctx, model.socket)
+		if err != nil {
+			return dashboardSessionStartMsg{err: err}
+		}
+		if err := client.Send(api.Request{Action: action, Invite: invite}); err != nil {
+			client.Close()
+			return dashboardSessionStartMsg{err: err}
+		}
+		return dashboardSessionStartMsg{client: client}
+	}
+}
+
+func (model dashboardModel) readSession() tea.Cmd {
+	client := model.client
+	return func() tea.Msg {
+		event, err := client.Read()
+		return dashboardSessionEventMsg{event: event, err: err}
+	}
+}
+
+func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
+	switch message := message.(type) {
+	case tea.WindowSizeMsg:
+		model.width, model.height = message.Width, message.Height
+		return model, nil
+	case dashboardStatusMsg:
+		model.statusBusy = false
+		model.statusKnown = message.err == nil && contacts.ValidID(message.event.Contact)
+		if model.statusKnown {
+			model.contactID = message.event.Contact
+			model.ready = message.event.Ready
+			model.notice = ""
+		} else if message.err != nil {
+			model.notice = message.err.Error()
+		} else {
+			model.notice = "Bettor returned an invalid contact ID."
+		}
+		return model, nil
+	case dashboardContactsMsg:
+		if message.err != nil {
+			model.notice = message.err.Error()
+		} else {
+			model.contacts = message.contacts
+		}
+		return model, nil
+	case dashboardSessionStartMsg:
+		if message.err != nil {
+			model.notice = message.err.Error()
+			model.page = pageHome
+			return model, nil
+		}
+		model.client = message.client
+		model.chatState = "Finding your contact through Relaytor…"
+		model.chatLines = nil
+		model.page = pageChat
+		return model, model.readSession()
+	case dashboardSessionEventMsg:
+		if message.err != nil {
+			if model.ctx.Err() != nil {
+				return model, tea.Quit
+			}
+			model.chatState = "Disconnected"
+			model.notice = "Chat ended: " + message.err.Error()
+			model.closeChat()
+			model.page = pageHome
+			return model, nil
+		}
+		switch message.event.Type {
+		case "waiting":
+			model.chatState = terminalText(message.event.Text)
+			return model, model.readSession()
+		case "connected":
+			if !contacts.ValidID(message.event.Peer) {
+				model.notice = "Bettor returned an invalid peer ID."
+				model.closeChat()
+				model.page = pageHome
+				return model, nil
+			}
+			model.chatPeer = message.event.Peer
+			model.chatState = "Secure circuit connected"
+			return model, model.readSession()
+		case "message":
+			model.chatLines = appendBounded(model.chatLines, "THEM  "+terminalText(message.event.Text))
+			return model, model.readSession()
+		case "closed":
+			model.chatState = "Contact disconnected"
+			model.closeChat()
+			model.page = pageHome
+			return model, nil
+		default:
+			model.notice = "Bettor sent an unexpected chat event."
+			model.closeChat()
+			model.page = pageHome
+			return model, nil
+		}
+	case dashboardNoticeMsg:
+		model.notice = string(message)
+		return model, nil
+	case tea.KeyMsg:
+		if model.page == pageChat {
+			return model.updateChat(message)
+		}
+		if model.page == pageForm {
+			return model.updateForm(message)
+		}
+		return model.updateNavigation(message)
+	}
+	return model, nil
+}
+
+func (model dashboardModel) updateNavigation(key tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch key.String() {
+	case "ctrl+c", "q":
+		model.closeChat()
+		return model, tea.Quit
+	case "up", "k":
+		if model.page == pageContacts && len(model.contacts) > 0 {
+			model.selected = (model.selected + len(model.contacts) - 1) % len(model.contacts)
+		} else {
+			model.menuSelected = (model.menuSelected + len(dashboardMenu) - 1) % len(dashboardMenu)
+		}
+	case "down", "j":
+		if model.page == pageContacts && len(model.contacts) > 0 {
+			model.selected = (model.selected + 1) % len(model.contacts)
+		} else {
+			model.menuSelected = (model.menuSelected + 1) % len(dashboardMenu)
+		}
+	case "esc", "left":
+		model.page = pageHome
+		model.picking = false
+	case "r":
+		model.statusBusy = true
+		return model, model.refreshStatus()
+	case "a":
+		model.menuSelected = 2
+		return model.activateMenu()
+	case "enter", "right":
+		if model.page == pageContacts {
+			if model.picking && len(model.contacts) > 0 {
+				model = model.beginForm(formInvitePath, "Where should the private invite be saved?", "call.invite")
+			} else {
+				model.notice = "Choose Add a contact or Create an invite from the menu."
+			}
+		} else {
+			return model.activateMenu()
+		}
+	case "1", "2", "3", "4", "5", "6":
+		model.menuSelected = int(key.String()[0] - '1')
+		return model.activateMenu()
+	}
+	return model, nil
+}
+
+func (model dashboardModel) activateMenu() (tea.Model, tea.Cmd) {
+	switch model.menuSelected {
+	case 0:
+		model.page = pageHome
+		model.statusBusy = true
+		return model, model.refreshStatus()
+	case 1:
+		model.page = pageContacts
+		model.picking = false
+		return model, model.loadContacts()
+	case 2:
+		model.contactName = ""
+		model.beginForm(formContactName, "Choose a nickname for this contact", "alice")
+	case 3:
+		model.picking = true
+		model.page = pageContacts
+		model.notice = "Select a contact and press Enter to create an invite."
+		return model, model.loadContacts()
+	case 4:
+		model.beginForm(formListenPath, "Path to the invite file you received", "call.invite")
+	case 5:
+		model.beginForm(formJoinPath, "Path to the invite file you received", "call.invite")
+	}
+	return model, nil
+}
+
+func (model dashboardModel) beginForm(kind dashboardForm, prompt, value string) dashboardModel {
+	model.page = pageForm
+	model.form = kind
+	model.formPrompt = prompt
+	model.input.SetValue(value)
+	model.input.Placeholder = value
+	model.input.Prompt = "  › "
+	model.input.Focus()
+	model.notice = ""
+	return model
+}
+
+func (model dashboardModel) updateForm(key tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if key.String() == "esc" {
+		model.page = pageHome
+		model.form = formNone
+		model.input.Blur()
+		return model, nil
+	}
+	if key.String() != "enter" {
+		var command tea.Cmd
+		model.input, command = model.input.Update(key)
+		return model, command
+	}
+	value := strings.TrimSpace(model.input.Value())
+	switch model.form {
+	case formContactName:
+		if value == "" {
+			model.notice = "Enter a nickname first."
+			return model, nil
+		}
+		model.contactName = value
+		model = model.beginForm(formContactID, "Paste the contact's Bettor ID", "")
+		return model, nil
+	case formContactID:
+		if err := model.store.Add(contacts.Contact{Name: model.contactName, ID: value}); err != nil {
+			model.notice = err.Error()
+			return model, nil
+		}
+		model.notice = "Saved contact “" + model.contactName + "”."
+		model.page = pageContacts
+		model.form = formNone
+		return model, model.loadContacts()
+	case formInvitePath:
+		if len(model.contacts) == 0 || model.selected >= len(model.contacts) {
+			model.notice = "Select a contact first."
+			model.page = pageContacts
+			return model, model.loadContacts()
+		}
+		contact := model.contacts[model.selected]
+		model.page = pageHome
+		model.form = formNone
+		model.picking = false
+		return model, model.createInvite(contact.ID, value)
+	case formListenPath, formJoinPath:
+		invite, err := readInvite(value)
+		if err != nil {
+			model.notice = "Couldn't open that invite: " + err.Error()
+			return model, nil
+		}
+		action := "listen"
+		if model.form == formJoinPath {
+			action = "join"
+		}
+		model.form = formNone
+		model.notice = ""
+		model.input.SetValue("")
+		return model, model.startSession(action, invite)
+	}
+	return model, nil
+}
+
+func (model dashboardModel) createInvite(contactID, path string) tea.Cmd {
+	ctx, socket := model.ctx, model.socket
+	return func() tea.Msg {
+		event, err := exchange(ctx, socket, api.Request{Action: "invite", Contact: contactID}, "invite")
+		if err != nil {
+			return dashboardNoticeMsg(err.Error())
+		}
+		if !validInvite(event.Invite) {
+			return dashboardNoticeMsg("Bettor returned an invalid invite.")
+		}
+		if err := writePrivateFile(path, event.Invite); err != nil {
+			return dashboardNoticeMsg("Couldn't save invite: " + err.Error())
+		}
+		return dashboardNoticeMsg("Private invite saved to " + path + ". Share it privately.")
+	}
+}
+
+func (model dashboardModel) updateChat(key tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch key.String() {
+	case "ctrl+c", "esc":
+		model.closeChat()
+		model.page = pageHome
+		model.notice = "Chat closed."
+		return model, nil
+	case "enter":
+		message := strings.TrimSpace(model.input.Value())
+		model.input.SetValue("")
+		if message == "/quit" {
+			model.closeChat()
+			model.page = pageHome
+			model.notice = "Chat closed."
+			return model, nil
+		}
+		if message == "" || model.client == nil {
+			return model, nil
+		}
+		if len(message) > api.MaxMessage || terminalText(message) != message {
+			model.notice = "Message must be plain text up to 4096 bytes."
+			return model, nil
+		}
+		if err := model.client.Send(api.Request{Action: "send", Text: message}); err != nil {
+			model.notice = "Message send failed: " + err.Error()
+			return model, nil
+		}
+		model.chatLines = appendBounded(model.chatLines, "YOU   "+message)
+		return model, nil
+	}
+	var command tea.Cmd
+	model.input, command = model.input.Update(key)
+	return model, command
+}
+
+func appendBounded(lines []string, line string) []string {
+	lines = append(lines, line)
+	if len(lines) > 200 {
+		lines = append([]string(nil), lines[len(lines)-200:]...)
+	}
+	return lines
+}
+
+func (model *dashboardModel) closeChat() {
+	if model.client != nil {
+		_ = model.client.Close()
+		model.client = nil
+	}
+}
+
+func (model dashboardModel) View() string {
+	width := model.width
+	if width < 68 {
+		width = 68
+	}
+	contentWidth := width - 8
+	if contentWidth > 118 {
+		contentWidth = 118
+	}
+	brand := styleBrand.Render(" S I G N A L A T O R ")
+	header := lipgloss.JoinHorizontal(lipgloss.Center, brand, styleMuted.Render("  /  private conversations over Bettor Relaytor"))
+	statusText := styleBad.Render("● OFFLINE")
+	if model.statusKnown {
+		statusText = styleGood.Render("● BETTOR ONLINE")
+	}
+	readiness := styleBad.Render("Waiting for a relay identity")
+	if model.ready {
+		readiness = styleGood.Render("Relaytor is ready")
+	}
+	if model.statusBusy {
+		readiness = styleMuted.Render("Checking node…")
+	}
+	id := "not available"
+	if model.statusKnown {
+		id = model.contactID
+		if len(id) > 26 {
+			id = id[:12] + "…" + id[len(id)-10:]
+		}
+	}
+	statusCard := styleCard.Width(contentWidth).Render(lipgloss.JoinVertical(lipgloss.Left,
+		lipgloss.JoinHorizontal(lipgloss.Top, statusText, styleMuted.Render("     "), readiness),
+		styleMuted.Render("YOUR ID  ")+styleBright.Render(id),
+	))
+	var body string
+	switch model.page {
+	case pageContacts:
+		body = model.viewContacts(contentWidth)
+	case pageForm:
+		body = model.viewForm(contentWidth)
+	case pageChat:
+		body = model.viewChat(contentWidth)
+	default:
+		body = model.viewHome(contentWidth)
+	}
+	footer := styleMuted.Render("↑/↓ navigate   Enter select   R refresh   Esc back   Q quit")
+	if model.page == pageForm {
+		footer = styleMuted.Render("Enter confirm   Esc cancel")
+	} else if model.page == pageChat {
+		footer = styleMuted.Render("Enter send   /quit leave chat   Esc close")
+	}
+	parts := []string{header, statusCard, body}
+	if model.notice != "" {
+		color := styleMuted
+		if strings.Contains(strings.ToLower(model.notice), "couldn't") || strings.Contains(strings.ToLower(model.notice), "failed") || strings.Contains(strings.ToLower(model.notice), "invalid") || strings.Contains(strings.ToLower(model.notice), "can't") {
+			color = styleBad
+		}
+		parts = append(parts, color.Width(contentWidth).Render(model.notice))
+	}
+	parts = append(parts, footer)
+	return lipgloss.NewStyle().Width(contentWidth).Render(lipgloss.JoinVertical(lipgloss.Left, parts...))
+}
+
+func (model dashboardModel) viewHome(width int) string {
+	var options []string
+	for index, item := range dashboardMenu {
+		line := fmt.Sprintf("%s  %s", styleKey.Render(fmt.Sprintf("%d", index+1)), item)
+		if index == model.menuSelected {
+			line = styleSelected.Width(27).Render("› " + item)
+		}
+		options = append(options, line)
+	}
+	left := styleCard.Width(31).Render(styleBright.Render("GET STARTED") + "\n\n" + strings.Join(options, "\n"))
+	message := "Your conversations stay tied to contact IDs. Bettor builds the encrypted Relaytor path; Signalator gives you the controls."
+	if !model.ready {
+		message += "\n\n" + styleMuted.Render("Turn on mining and visibility in Bettor, then wait for a ticket and verified peers.")
+	}
+	right := styleCard.Width(max(28, width-39)).Render(styleBright.Render("PRIVATE BY DESIGN") + "\n\n" + message + "\n\n" + styleMuted.Render("Create a private invite, share it with your contact, then connect."))
+	return lipgloss.JoinHorizontal(lipgloss.Top, left, "  ", right)
+}
+
+func (model dashboardModel) viewContacts(width int) string {
+	title := "CONTACTS"
+	if model.picking {
+		title = "CHOOSE WHO TO INVITE"
+	}
+	var lines []string
+	if len(model.contacts) == 0 {
+		lines = append(lines, styleMuted.Render("No contacts saved yet. Choose Add a contact to get started."))
+	} else {
+		for index, contact := range model.contacts {
+			id := contact.ID
+			if len(id) > 54 {
+				id = id[:22] + "…" + id[len(id)-18:]
+			}
+			line := fmt.Sprintf("%-22s %s", contact.Name, styleMuted.Render(id))
+			if index == model.selected {
+				line = styleSelected.Width(max(20, width-8)).Render("› " + line)
+			}
+			lines = append(lines, line)
+		}
+	}
+	return styleCard.Width(width).Render(styleBrand.Render(title) + "\n\n" + strings.Join(lines, "\n") + "\n\n" + styleMuted.Render("A  add contact     Enter  select     Esc  back"))
+}
+
+func (model dashboardModel) viewForm(width int) string {
+	title := ""
+	help := ""
+	switch model.form {
+	case formContactName:
+		title, help = "ADD A CONTACT", "Pick a short name you'll recognize."
+	case formContactID:
+		title, help = "CONTACT ID", "Paste the Bettor ID your contact shared with you."
+	case formInvitePath:
+		title, help = "CREATE PRIVATE INVITE", "This file contains a secret. Share it only with the selected contact."
+	case formListenPath:
+		title, help = "WAIT FOR YOUR CONTACT", "Open the invite file the other person sent you."
+	case formJoinPath:
+		title, help = "JOIN A CONVERSATION", "Open the invite file the other person sent you."
+	}
+	return styleCard.Width(width).Render(styleBrand.Render(title) + "\n\n" + styleMuted.Render(model.formPrompt+"\n"+help) + "\n\n" + model.input.View())
+}
+
+func (model dashboardModel) viewChat(width int) string {
+	peer := model.chatPeer
+	if peer == "" {
+		peer = "waiting for contact"
+	} else if len(peer) > 42 {
+		peer = peer[:18] + "…" + peer[len(peer)-16:]
+	}
+	state := styleMuted.Render(model.chatState)
+	if model.chatPeer != "" {
+		state = styleGood.Render(model.chatState)
+	}
+	lines := append([]string(nil), model.chatLines...)
+	if len(lines) > 12 {
+		lines = lines[len(lines)-12:]
+	}
+	if len(lines) == 0 {
+		lines = append(lines, styleMuted.Render("No messages yet. Say hello when your contact joins."))
+	}
+	for index, line := range lines {
+		if strings.HasPrefix(line, "YOU   ") {
+			lines[index] = styleBrand.Render("YOU") + "   " + strings.TrimPrefix(line, "YOU   ")
+		} else if strings.HasPrefix(line, "THEM  ") {
+			lines[index] = styleGood.Render("THEM") + "  " + strings.TrimPrefix(line, "THEM  ")
+		}
+	}
+	return styleCard.Width(width).Render(styleBrand.Render("LIVE CONVERSATION") + "   " + styleMuted.Render(peer) + "\n" + state + "\n\n" + strings.Join(lines, "\n") + "\n\n" + model.input.View())
+}

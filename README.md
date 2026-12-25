@@ -12,19 +12,35 @@ Signalator is a terminal chat client for [Bettor](https://github.com/ipelmar/Bet
 
 ## Quick setup
 
-On Linux or WSL, install Go 1.25.7 or newer and run an updated Bettor node with the Relaytor API enabled. You need access to reachable Relaytor-capable relays.
+On Linux or WSL, install Go 1.25.7 or newer. Signalator needs the current Bettor node running locally; an older Bettor worker will not have the Relaytor API socket. You also need access to reachable Relaytor-capable relays.
+
+```sh
+# Terminal 1: update Bettor so its worker includes the Relaytor API.
+cd ~/bettor
+git pull
+bettor -stop
+./scripts/install.sh
+bettor
+# In the dashboard, turn on mining (M) and visibility (V), then press Q.
+```
+
+In Terminal 2, install and run Signalator:
 
 ```sh
 git clone https://github.com/ipelmar/Signalator.git
 cd Signalator
 go install ./cmd/signalator
 export PATH="$(go env GOPATH)/bin:$PATH"
-signalator status
+signalator
 ```
 
-Bob runs `signalator id` and gives Alice his ID. Alice saves his ID, creates a private invite file, and starts waiting.
+The full-screen interface has keyboard guided screens for contacts, invites, and live chat. Use the arrow keys and Enter, or the number keys on the home screen. Press **Q** to quit. The Bettor node keeps running in the background.
+
+For scripts or terminals without a full-screen interface, the command line remains available:
 
 ```sh
+signalator status
+signalator id
 signalator contact add bob "$BOB_ID"
 signalator invite bob call.invite
 signalator listen call.invite

@@ -44,7 +44,7 @@ func Dial(ctx context.Context, path string) (*Client, error) {
 	dialer := net.Dialer{Timeout: 3 * time.Second}
 	connection, err := dialer.DialContext(ctx, "unix", path)
 	if err != nil {
-		return nil, fmt.Errorf("connect to Bettor Relaytor API at %s: %w", path, err)
+		return nil, fmt.Errorf("can't reach Bettor's Relaytor API at %s: %w\nStart or restart the current Bettor node first; run `bettor` in another terminal. If Bettor uses a custom data directory, pass `-socket /path/to/bettor/control/relaytor.sock`", path, err)
 	}
 	scanner := bufio.NewScanner(connection)
 	scanner.Buffer(make([]byte, 4096), 32<<10)

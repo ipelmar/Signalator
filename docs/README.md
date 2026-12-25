@@ -6,15 +6,27 @@ Signalator is a separate Go application. It connects to an already running local
 
 Install the current [Bettor release from source](https://github.com/ipelmar/Bettor#quick-install) on both machines. Use a network with Relaytor-capable relays and a reachable bootstrap peer.
 
+If `signalator status` reports that `relaytor.sock` does not exist, the Bettor worker is stopped or is an older build without the local API. Update and restart it from the Bettor checkout:
+
 ```sh
+cd ~/bettor
+git pull
+bettor -stop
+./scripts/install.sh
 bettor -interactive -bootstrap "$BETTOR_SEED"
 ```
 
-Turn on mining with **M** and relay discovery with **V**. Leave the dashboard with **Q**. The running node keeps the Relaytor API available. Signalator does not start a Bettor worker or require the SOCKS proxy. Wait for Bettor to have a valid relay ticket and enough verified peers. Relaytor uses at least two hops on each side.
+Turn on mining with **M** and relay discovery with **V**, then press **Q** to leave the dashboard while the node keeps running. Use the same `-data` path as before if your Bettor node uses a custom data directory. Start Signalator in another terminal. If Bettor is using a custom data directory, point Signalator at its socket with `signalator -socket /path/to/bettor/control/relaytor.sock status`.
+
+The running node keeps the Relaytor API available. Signalator does not start a Bettor worker or require the SOCKS proxy. Wait for Bettor to have a valid relay ticket and enough verified peers. Relaytor uses at least two hops on each side.
 
 Run `signalator status` to see the local contact ID and whether the node currently has an identity and enough known peers. Readiness does not guarantee a route or a working directory relay. If the socket is absent after an upgrade, stop and restart the old Bettor worker so the new binary can create it.
 
 ## Commands and paths
+
+Run `signalator` with no command to open the full-screen terminal interface. The home screen shows Bettor API connectivity, Relaytor readiness and your contact ID. Use arrow keys or **J/K** to move, **Enter** to open a screen, **R** to refresh status, and **Q** to quit. The contact screen adds and selects saved contacts. Invite forms create a private file with owner-only permissions; listen and join screens open an existing invite. While chatting, press **Enter** to send, **Esc** or type `/quit` to leave. The Bettor node continues running after the Signalator interface closes.
+
+The full-screen interface starts only when standard input and output are terminals. In scripts and pipes, use the commands below:
 
 | Command | Behavior |
 | --- | --- |
