@@ -10,14 +10,38 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/ipelmar/Signalator/internal/api"
 )
+
+const fakeRelaytorAPIVersion = 2
+
+type fakeRelaytorRequest struct {
+	Version int    `json:"version"`
+	Action  string `json:"action"`
+	Contact string `json:"contact,omitempty"`
+	Invite  string `json:"invite,omitempty"`
+	Data    string `json:"data,omitempty"`
+}
+
+type fakeRelaytorEvent struct {
+	Version int    `json:"version"`
+	Type    string `json:"type"`
+	Contact string `json:"contact,omitempty"`
+	Peer    string `json:"peer,omitempty"`
+	Invite  string `json:"invite,omitempty"`
+	Text    string `json:"text,omitempty"`
+	Ready   bool   `json:"ready,omitempty"`
+}
+
+func fakeInvite() string {
+	value := append(bytes.Repeat([]byte{7}, 32), bytes.Repeat([]byte{8}, 32)...)
+	value = append(value, bytes.Repeat([]byte{9}, 32)...)
+	return "relaytor1-" + base64.RawURLEncoding.EncodeToString(value)
+}
 
 func TestContactAndInviteFile(t *testing.T) {
 	data := t.TempDir()
 	id := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
-	invite := "relaytor1-" + strings.Repeat("A", 128)
+	invite := fakeInvite()
 	socketDirectory, err := os.MkdirTemp("", "signalator-test.")
 	if err != nil {
 		t.Fatal(err)
@@ -29,18 +53,18 @@ func TestContactAndInviteFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	requests := make(chan api.Request, 2)
+	requests := make(chan fakeRelaytorRequest, 2)
 	go func() {
 		for range 2 {
 			conn, err := listener.Accept()
 			if err != nil {
 				return
 			}
-			var request api.Request
+			var request fakeRelaytorRequest
 			err = json.NewDecoder(conn).Decode(&request)
 			if err == nil {
 				requests <- request
-				event := api.Event{Version: api.Version}
+				event := fakeRelaytorEvent{Version: fakeRelaytorAPIVersion}
 				if request.Action == "status" {
 					event.Type = "status"
 					event.Contact = id
@@ -62,7 +86,7 @@ func TestContactAndInviteFile(t *testing.T) {
 	if err := run("id"); err != nil || strings.TrimSpace(output.String()) != id {
 		t.Fatalf("id produced %q, error %v", output.String(), err)
 	}
-	if request := <-requests; request.Version != api.Version || request.Action != "status" {
+	if request := <-requests; request.Version != fakeRelaytorAPIVersion || request.Action != "status" {
 		t.Fatalf("unexpected status request: %+v", request)
 	}
 	if err := run("contact", "add", "friend", id); err != nil {

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
@@ -11,7 +12,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/ipelmar/Signalator/internal/api"
+	"github.com/ipelmar/Relaytor"
 	"github.com/ipelmar/Signalator/internal/contacts"
 )
 
@@ -38,41 +39,44 @@ const (
 )
 
 type dashboardModel struct {
-	ctx           context.Context
-	socket        string
-	store         contacts.Store
-	page          dashboardPage
-	form          dashboardForm
-	input         textinput.Model
-	formPrompt    string
-	contactName   string
-	contacts      []contacts.Contact
-	selected      int
-	menuSelected  int
-	callSelected  int
-	watchStatus   string
-	watchBusy     bool
-	watchInvite   string
-	watchPeer     string
-	ignoredInvite string
-	watchContext  context.Context
-	cancelWatch   context.CancelFunc
-	width         int
-	height        int
-	contactID     string
-	ready         bool
-	statusKnown   bool
-	statusBusy    bool
-	notice        string
-	client        *api.Client
-	chatPeer      string
-	chatState     string
-	chatLines     []string
+	ctx             context.Context
+	socket          string
+	store           contacts.Store
+	page            dashboardPage
+	form            dashboardForm
+	input           textinput.Model
+	formPrompt      string
+	contactName     string
+	contacts        []contacts.Contact
+	selected        int
+	menuSelected    int
+	callSelected    int
+	watchStatus     string
+	watchBusy       bool
+	watchInvite     string
+	watchPeer       string
+	ignoredInvite   string
+	watchContext    context.Context
+	cancelWatch     context.CancelFunc
+	sessionCancel   context.CancelFunc
+	width           int
+	height          int
+	contactID       string
+	ready           bool
+	statusKnown     bool
+	statusBusy      bool
+	notice          string
+	client          *relaytor.Session
+	chatScanner     *bufio.Scanner
+	sessionProgress chan string
+	chatPeer        string
+	chatState       string
+	chatLines       []string
 }
 
 type dashboardStatusMsg struct {
-	event api.Event
-	err   error
+	status relaytor.Status
+	err    error
 }
 
 type dashboardContactsMsg struct {
@@ -81,19 +85,25 @@ type dashboardContactsMsg struct {
 }
 
 type dashboardSessionStartMsg struct {
-	client *api.Client
-	err    error
+	session *relaytor.Session
+	err     error
 }
 
 type dashboardSessionEventMsg struct {
-	event api.Event
-	err   error
+	text string
+	err  error
+}
+
+type dashboardSessionProgressMsg struct {
+	text string
+	open bool
 }
 
 type dashboardNoticeMsg string
 
 type dashboardIncomingMsg struct {
-	event api.Event
+	call  relaytor.IncomingCall
+	found bool
 	err   error
 }
 
@@ -146,8 +156,8 @@ func (model dashboardModel) Init() tea.Cmd {
 
 func (model dashboardModel) refreshStatus() tea.Cmd {
 	return func() tea.Msg {
-		event, err := exchange(model.ctx, model.socket, api.Request{Action: "status"}, "status")
-		return dashboardStatusMsg{event: event, err: err}
+		status, err := relaytor.NewClient(model.socket).Status(model.ctx)
+		return dashboardStatusMsg{status: status, err: err}
 	}
 }
 
@@ -158,31 +168,71 @@ func (model dashboardModel) loadContacts() tea.Cmd {
 	}
 }
 
-func (model dashboardModel) startSession(action, value string) tea.Cmd {
+func (model dashboardModel) startSession(ctx context.Context, action, value string, progress chan<- string) tea.Cmd {
 	return func() tea.Msg {
-		client, err := api.Dial(model.ctx, model.socket)
-		if err != nil {
-			return dashboardSessionStartMsg{err: err}
+		defer close(progress)
+		client := relaytor.NewClient(model.socket)
+		options := relaytor.SessionOptions{OnProgress: func(text string) {
+			select {
+			case progress <- text:
+			case <-ctx.Done():
+			}
+		}}
+		var session *relaytor.Session
+		var err error
+		switch action {
+		case "ring":
+			var contactID relaytor.ContactID
+			contactID, err = relaytor.ParseContactID(value)
+			if err == nil {
+				session, err = client.Call(ctx, contactID, options)
+			}
+		case "listen", "join":
+			var invite relaytor.Invite
+			invite, err = relaytor.ParseInvite(value)
+			if err == nil && action == "listen" {
+				session, err = client.Listen(ctx, invite, options)
+			} else if err == nil {
+				session, err = client.Accept(ctx, invite, options)
+			}
+		default:
+			err = fmt.Errorf("unknown Relaytor session action %q", action)
 		}
-		request := api.Request{Action: action}
-		if action == "ring" {
-			request.Contact = value
-		} else {
-			request.Invite = value
-		}
-		if err := client.Send(request); err != nil {
-			client.Close()
-			return dashboardSessionStartMsg{err: err}
-		}
-		return dashboardSessionStartMsg{client: client}
+		return dashboardSessionStartMsg{session: session, err: err}
 	}
 }
 
-func (model dashboardModel) readSession() tea.Cmd {
-	client := model.client
+func waitForSessionProgress(progress <-chan string) tea.Cmd {
 	return func() tea.Msg {
-		event, err := client.Read()
-		return dashboardSessionEventMsg{event: event, err: err}
+		text, open := <-progress
+		return dashboardSessionProgressMsg{text: text, open: open}
+	}
+}
+
+func (model dashboardModel) beginSession(action, value string) (dashboardModel, tea.Cmd) {
+	sessionContext, cancel := context.WithCancel(model.ctx)
+	model.sessionCancel = cancel
+	model.page = pageChat
+	model.chatState = "Building Relaytor circuit"
+	model.chatPeer = ""
+	model.chatLines = nil
+	model.sessionProgress = make(chan string, 8)
+	return model, tea.Batch(
+		model.startSession(sessionContext, action, value, model.sessionProgress),
+		waitForSessionProgress(model.sessionProgress),
+	)
+}
+
+func (model dashboardModel) readSession() tea.Cmd {
+	scanner := model.chatScanner
+	return func() tea.Msg {
+		if scanner == nil {
+			return dashboardSessionEventMsg{err: io.EOF}
+		}
+		if scanner.Scan() {
+			return dashboardSessionEventMsg{text: scanner.Text()}
+		}
+		return dashboardSessionEventMsg{err: scanner.Err()}
 	}
 }
 
@@ -192,16 +242,8 @@ func (model dashboardModel) scanIncomingCall() tea.Cmd {
 		ctx = model.ctx
 	}
 	return func() tea.Msg {
-		client, err := api.Dial(ctx, socket)
-		if err != nil {
-			return dashboardIncomingMsg{err: err}
-		}
-		defer client.Close()
-		if err := client.Send(api.Request{Action: "incoming"}); err != nil {
-			return dashboardIncomingMsg{err: err}
-		}
-		event, err := client.Read()
-		return dashboardIncomingMsg{event: event, err: err}
+		call, found, err := relaytor.NewClient(socket).Incoming(ctx)
+		return dashboardIncomingMsg{call: call, found: found, err: err}
 	}
 }
 
@@ -212,10 +254,10 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		return model, nil
 	case dashboardStatusMsg:
 		model.statusBusy = false
-		model.statusKnown = message.err == nil && contacts.ValidID(message.event.Contact)
+		model.statusKnown = message.err == nil && contacts.ValidID(string(message.status.ContactID))
 		if model.statusKnown {
-			model.contactID = message.event.Contact
-			model.ready = message.event.Ready
+			model.contactID = string(message.status.ContactID)
+			model.ready = message.status.Ready
 			model.notice = ""
 		} else if message.err != nil {
 			model.notice = message.err.Error()
@@ -231,16 +273,29 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return model, nil
 	case dashboardSessionStartMsg:
+		if model.page != pageChat {
+			if message.session != nil {
+				message.session.Close()
+			}
+			return model, nil
+		}
 		if message.err != nil {
+			if model.sessionCancel != nil {
+				model.sessionCancel()
+				model.sessionCancel = nil
+			}
 			model.notice = message.err.Error()
 			model.page = pageHome
 			return model, nil
 		}
-		model.client = message.client
-		model.chatState = "Finding your contact through Relaytor…"
+		model.client = message.session
+		model.chatPeer = string(message.session.PeerID)
+		model.chatState = "Secure circuit connected"
 		model.chatLines = nil
 		model.input.Reset()
 		focusCommand := model.input.Focus()
+		model.chatScanner = bufio.NewScanner(message.session)
+		model.chatScanner.Buffer(make([]byte, 4096), 64<<10)
 		model.page = pageChat
 		return model, tea.Batch(focusCommand, model.readSession())
 	case dashboardSessionEventMsg:
@@ -257,34 +312,14 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			model.page = pageHome
 			return model, nil
 		}
-		switch message.event.Type {
-		case "waiting":
-			model.chatState = terminalText(message.event.Text)
-			return model, model.readSession()
-		case "connected":
-			if !contacts.ValidID(message.event.Peer) {
-				model.notice = "Bettor returned an invalid peer ID."
-				model.closeChat()
-				model.page = pageHome
-				return model, nil
-			}
-			model.chatPeer = message.event.Peer
-			model.chatState = "Secure circuit connected"
-			return model, model.readSession()
-		case "message":
-			model.chatLines = appendBounded(model.chatLines, "THEM  "+terminalText(message.event.Text))
-			return model, model.readSession()
-		case "closed":
-			model.chatState = "Contact disconnected"
-			model.closeChat()
-			model.page = pageHome
-			return model, nil
-		default:
-			model.notice = "Bettor sent an unexpected chat event."
-			model.closeChat()
-			model.page = pageHome
-			return model, nil
+		model.chatLines = appendBounded(model.chatLines, "THEM  "+terminalText(message.text))
+		return model, model.readSession()
+	case dashboardSessionProgressMsg:
+		if model.page == pageChat && message.open {
+			model.chatState = terminalText(message.text)
+			return model, waitForSessionProgress(model.sessionProgress)
 		}
+		return model, nil
 	case dashboardNoticeMsg:
 		model.notice = string(message)
 		return model, nil
@@ -297,14 +332,14 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			model.watchStatus = "DHT scan failed: " + message.err.Error()
 			return model, tea.Tick(5*time.Second, func(time.Time) tea.Msg { return dashboardScanTickMsg{} })
 		}
-		if message.event.Type == "incoming" {
-			if !contacts.ValidID(message.event.Peer) || !validInvite(message.event.Invite) {
+		if message.found {
+			if !contacts.ValidID(string(message.call.Caller)) {
 				model.watchStatus = "Bettor returned an invalid incoming call."
 				return model, tea.Tick(5*time.Second, func(time.Time) tea.Msg { return dashboardScanTickMsg{} })
 			}
-			if message.event.Invite != model.ignoredInvite {
-				model.watchInvite = message.event.Invite
-				model.watchPeer = message.event.Peer
+			if string(message.call.Invite) != model.ignoredInvite {
+				model.watchInvite = string(message.call.Invite)
+				model.watchPeer = string(message.call.Caller)
 				model.watchStatus = "Incoming call found"
 				return model, nil
 			}
@@ -358,7 +393,7 @@ func (model dashboardModel) updateNavigation(key tea.KeyMsg) (tea.Model, tea.Cmd
 		model.page = pageHome
 	case "r":
 		if model.page == pageContacts && len(model.contacts) > 0 {
-			return model, model.startSession("ring", model.contacts[model.selected].ID)
+			return model.beginSession("ring", model.contacts[model.selected].ID)
 		}
 		model.statusBusy = true
 		return model, model.refreshStatus()
@@ -482,7 +517,7 @@ func (model dashboardModel) updateForm(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		model.form = formNone
 		model.notice = ""
 		model.input.SetValue("")
-		return model, model.startSession(action, invite)
+		return model.beginSession(action, invite)
 	}
 	return model, nil
 }
@@ -503,8 +538,7 @@ func (model dashboardModel) updateWatch(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 			model.stopWatching()
 			model.watchInvite = ""
 			model.watchBusy = false
-			model.page = pageChat
-			return model, model.startSession("join", invite)
+			return model.beginSession("join", invite)
 		}
 	case "d", "n":
 		if model.watchInvite != "" {
@@ -527,14 +561,15 @@ func (model dashboardModel) updateWatch(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (model dashboardModel) createInvite(contactID, path string) tea.Cmd {
 	ctx, socket := model.ctx, model.socket
 	return func() tea.Msg {
-		event, err := exchange(ctx, socket, api.Request{Action: "invite", Contact: contactID}, "invite")
+		parsedID, err := relaytor.ParseContactID(contactID)
 		if err != nil {
 			return dashboardNoticeMsg(err.Error())
 		}
-		if !validInvite(event.Invite) {
-			return dashboardNoticeMsg("Bettor returned an invalid invite.")
+		invite, err := relaytor.NewClient(socket).CreateInvite(ctx, parsedID)
+		if err != nil {
+			return dashboardNoticeMsg(err.Error())
 		}
-		if err := writePrivateFile(path, event.Invite); err != nil {
+		if err := writePrivateFile(path, string(invite)); err != nil {
 			return dashboardNoticeMsg("Couldn't save invite: " + err.Error())
 		}
 		return dashboardNoticeMsg("Private invite saved to " + path + ". Share it privately.")
@@ -560,11 +595,11 @@ func (model dashboardModel) updateChat(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if message == "" || model.client == nil {
 			return model, nil
 		}
-		if len(message) > api.MaxMessage || terminalText(message) != message {
+		if len(message) > 4096 || terminalText(message) != message {
 			model.notice = "Message must be plain text up to 4096 bytes."
 			return model, nil
 		}
-		if err := model.client.Send(api.Request{Action: "send", Text: message}); err != nil {
+		if _, err := model.client.Write([]byte(message + "\n")); err != nil {
 			model.notice = "Message send failed: " + err.Error()
 			return model, nil
 		}
@@ -585,10 +620,15 @@ func appendBounded(lines []string, line string) []string {
 }
 
 func (model *dashboardModel) closeChat() {
+	if model.sessionCancel != nil {
+		model.sessionCancel()
+		model.sessionCancel = nil
+	}
 	if model.client != nil {
 		_ = model.client.Close()
 		model.client = nil
 	}
+	model.chatScanner = nil
 	model.input.Blur()
 }
 

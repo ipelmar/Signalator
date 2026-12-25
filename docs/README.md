@@ -1,6 +1,6 @@
 # Signalator technical guide
 
-Signalator is a separate Go application. It connects to an already running local Bettor node via Unix socket. It has no dependency on Bettor's Go packages. Bettor owns the Relaytor key, mining, discovery, circuit setup, and end-to-end authenticated TLS. The two local apps exchange plaintext on the private Unix socket.
+Signalator is a separate Go application. It uses the Relaytor Go module, which connects to an already running local Bettor node over an owner-only Unix socket. Signalator has no dependency on Bettor's Go packages. Bettor owns the overlay identity, discovery, circuits, and end-to-end authenticated transport; Relaytor provides the application-facing contact and raw-stream API.
 
 ## Start Bettor
 
@@ -20,7 +20,7 @@ bettor -interactive -bootstrap "$BETTOR_SEED"
 
 Turn on mining with **M** and relay discovery with **V**, then press **Q** to leave the dashboard while the node keeps running. Use the same `-data` path as before if your Bettor node uses a custom data directory. Start Signalator in another terminal. If Bettor is using a custom data directory, point Signalator at its socket with `signalator -socket /path/to/bettor/control/relaytor.sock status`.
 
-The running node keeps the Relaytor API available. Signalator does not start a Bettor worker or require the SOCKS proxy. Wait for Bettor to have a valid relay ticket and enough verified peers. Relaytor uses at least two hops on each side.
+The running node keeps the Bettor local stream API available. Signalator does not start a Bettor worker or require the SOCKS proxy. Wait for Bettor to have a valid relay ticket and enough verified peers. Relaytor uses at least two hops on each side.
 
 Run `signalator status` to see the local contact ID and whether the node currently has an identity and enough known peers. The full contact ID is also shown on the Signalator Overview screen; share that value with the other person. A Bettor libp2p peer ID is a different identifier and cannot be added as a Signalator contact. Readiness does not guarantee a route or a working directory relay. If the socket is absent after an upgrade, stop and restart the old Bettor worker so the new binary can create it.
 
@@ -34,7 +34,7 @@ Run `signalator` with no command to open the full-screen terminal interface. The
 
 While chatting, press **Enter** to send, **Esc** or type `/quit` to leave. The Bettor node continues running after the Signalator interface closes.
 
-The full-screen interface starts only when standard input and output are terminals. In scripts and pipes, use the commands below:
+The full-screen interface starts only when standard input and output are terminals. In scripts and pipes, use the commands below. These call the same Relaytor library API as the interactive interface:
 
 | Command | Behavior |
 | --- | --- |
@@ -57,40 +57,32 @@ DHT inbox calls use an encrypted record under the recipient's stable Bettor cont
 - Signalator stores contacts under `$XDG_DATA_HOME/signalator/contacts`, or `~/.local/share/signalator/contacts`. Pass `-data DIR` to choose a different Signalator data directory. It is separate from Bettor's data.
 - Signalator flags go before the command. Invite files may be copied over a channel you trust. Keep them private.
 
-## Local API
+## Relaytor library and Bettor local API
 
-The version 1 wire contract is newline-delimited UTF-8 JSON on a local Unix stream socket. Bettor creates the enclosing control directory with mode `0700` and the socket with mode `0600`. Access grants authority to use that Bettor profile's Relaytor identity.
+Signalator uses the public [`github.com/ipelmar/Relaytor`](https://github.com/ipelmar/Relaytor) Go module. It exposes contact IDs, invite handling, call setup, and a `net.Conn`-compatible raw byte stream. Applications use `relaytor.Client` and do not implement the local wire protocol themselves.
 
-Each connection starts with one request. `status`, `invite`, and `incoming` each return one event, then close.
-
-```json
-{"version":1,"action":"status"}
-{"version":1,"type":"status","contact":"<bettor-contact-id>","ready":true}
-{"version":1,"action":"invite","contact":"<recipient-id>"}
-{"version":1,"type":"invite","invite":"<encoded-private-invite>"}
-```
-
-An incoming call request is one-shot:
+Bettor keeps its local API on `<node-data>/control/relaytor.sock`. The enclosing control directory uses mode `0700` and the socket mode `0600`; access grants authority to use that Bettor profile's Relaytor identity. API version 2 uses newline-delimited JSON control frames and bounded base64 data frames. The Relaytor library presents those frames as an ordinary bidirectional `net.Conn`, so application data can contain arbitrary bytes, including NULs and newlines.
 
 ```json
-{"version":1,"action":"incoming"}
-{"version":1,"type":"waiting","text":"No incoming calls found"}
+{"version":2,"action":"ring","contact":"<relaytor-contact-id>"}
+{"version":2,"type":"waiting","text":"Building Relaytor circuit"}
+{"version":2,"type":"connected","peer":"<relaytor-contact-id>"}
+{"version":2,"action":"data","data":"<base64url-bytes>"}
+{"version":2,"type":"data","data":"<base64url-bytes>"}
 ```
 
-When a call is waiting, Bettor returns `{"version":1,"type":"incoming","peer":"<caller-id>","invite":"<private-invite>"}`. An outgoing call starts with `{"version":1,"action":"ring","contact":"<recipient-id>"}` and then uses the regular chat events.
+Version 2 also supports `status`, `invite`, and one-shot `incoming` requests. Calls use `ring`; shared-invite sessions use `listen` or `join`. The peer is authenticated before the `connected` response. Closing the local socket closes the session stream. Bettor keeps version 1 for compatibility with older clients.
 
-For a chat, send `{"version":1,"action":"listen","invite":"..."}` or use `"join"` for the recipient. The server can emit `waiting` events with a `text` field. Once the authenticated circuit is ready it emits `{"version":1,"type":"connected","peer":"<verified-id>"}`.
-
-After `connected`, clients send `{"version":1,"action":"send","text":"hello"}`. Incoming text arrives as `{"version":1,"type":"message","text":"hello"}`. Messages are single-line UTF-8 text up to 4,096 bytes. Use `{"version":1,"action":"eof"}` to finish writing while continuing to receive. A `closed` event indicates the peer disconnected. An `error` event carries a `text` field and terminates the local session. Closing the local socket cancels the call.
+The public Relaytor API intentionally does not expose peer paths, meeting relay details, or the local wire frames. A `relaytor.Session` implements `Read`, `Write`, `Close`, and deadline methods from `net.Conn`.
 
 ## Development and tests
 
 - `cmd/signalator/` contains the executable.
 - `internal/app/` handles CLI commands and conversation display.
-- `internal/api/` implements the Unix socket client.
+- The Relaytor Go module provides Signalator's Bettor socket client and byte-stream session.
 - `internal/contacts/` stores the address book.
 
-Run `go test -race ./...` for Signalator's tests. Bettor's optional cross-project test launches two Signalator binaries and passes messages through the Unix API, two Relaytor circuits, and a real Kademlia DHT over simulated links.
+Run `go test -race ./...` for Signalator's tests. Bettor's optional cross-project test launches two Signalator binaries and passes messages through the Relaytor library, two Bettor circuits, and a real Kademlia DHT over simulated links.
 
 ```sh
 go build -o /tmp/signalator ./cmd/signalator

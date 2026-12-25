@@ -15,7 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/ipelmar/Signalator/internal/api"
+	"github.com/ipelmar/Relaytor"
 	"github.com/ipelmar/Signalator/internal/contacts"
 )
 
@@ -95,18 +95,15 @@ func Run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 		if len(args) != 1 {
 			return fmt.Errorf("use: signalator %s", args[0])
 		}
-		event, err := exchange(ctx, *socketPath, api.Request{Action: "status"}, "status")
+		status, err := relaytor.NewClient(*socketPath).Status(ctx)
 		if err != nil {
 			return err
 		}
-		if !contacts.ValidID(event.Contact) {
-			return errors.New("Bettor returned an invalid contact ID")
-		}
 		if args[0] == "id" {
-			fmt.Fprintln(output, event.Contact)
+			fmt.Fprintln(output, status.ContactID)
 			return nil
 		}
-		fmt.Fprintf(output, "Contact ID: %s\nRelaytor ready: %t\n", event.Contact, event.Ready)
+		fmt.Fprintf(output, "Contact ID: %s\nRelaytor ready: %t\n", status.ContactID, status.Ready)
 		return nil
 	case "invite":
 		if len(args) != 3 {
@@ -116,14 +113,15 @@ func Run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 		if err != nil {
 			return err
 		}
-		event, err := exchange(ctx, *socketPath, api.Request{Action: "invite", Contact: contact}, "invite")
+		contactID, err := relaytor.ParseContactID(contact)
 		if err != nil {
 			return err
 		}
-		if !validInvite(event.Invite) {
-			return errors.New("Bettor returned an invalid invite")
+		invite, err := relaytor.NewClient(*socketPath).CreateInvite(ctx, contactID)
+		if err != nil {
+			return err
 		}
-		if err := writePrivateFile(args[2], event.Invite); err != nil {
+		if err := writePrivateFile(args[2], string(invite)); err != nil {
 			return err
 		}
 		fmt.Fprintf(output, "Invite saved to %s\n", args[2])
@@ -136,34 +134,26 @@ func Run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 		if err != nil {
 			return err
 		}
-		return chat(ctx, *socketPath, api.Request{Action: "ring", Contact: contact}, input, output, diagnostics)
+		return chat(ctx, *socketPath, "ring", contact, input, output, diagnostics)
 	case "incoming":
 		if len(args) != 1 {
 			return errors.New("use: signalator incoming")
 		}
 		lookupContext, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		client, err := api.Dial(lookupContext, *socketPath)
+		call, found, err := relaytor.NewClient(*socketPath).Incoming(lookupContext)
 		if err != nil {
 			return err
 		}
-		defer client.Close()
-		if err := client.Send(api.Request{Action: "incoming"}); err != nil {
-			return err
-		}
-		event, err := client.Read()
-		if err == nil && event.Type == "incoming" {
-			fmt.Fprintf(output, "Incoming call from %s\nInvite: %s\n", event.Peer, event.Invite)
+		if found {
+			fmt.Fprintf(output, "Incoming call from %s\nInvite: %s\n", call.Caller, call.Invite)
 			return nil
 		}
-		if err != nil {
-			return err
-		}
-		if event.Type == "waiting" {
+		if !found {
 			fmt.Fprintln(output, "No incoming calls.")
 			return nil
 		}
-		return errors.New("unexpected Bettor inbox response")
+		return nil
 	case "listen", "join":
 		if len(args) != 2 {
 			return fmt.Errorf("use: signalator %s FILE", args[0])
@@ -172,7 +162,7 @@ func Run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 		if err != nil {
 			return err
 		}
-		return chat(ctx, *socketPath, api.Request{Action: args[0], Invite: invite}, input, output, diagnostics)
+		return chat(ctx, *socketPath, args[0], invite, input, output, diagnostics)
 	default:
 		return fmt.Errorf("unknown command %q (run signalator help)", args[0])
 	}
@@ -189,36 +179,6 @@ func terminalAttached(input io.Reader, output io.Writer) bool {
 	return inErr == nil && outErr == nil && inInfo.Mode()&os.ModeCharDevice != 0 && outInfo.Mode()&os.ModeCharDevice != 0
 }
 
-func exchange(parent context.Context, socket string, request api.Request, expected string) (api.Event, error) {
-	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
-	defer cancel()
-	client, err := api.Dial(ctx, socket)
-	if err != nil {
-		return api.Event{}, err
-	}
-	defer client.Close()
-	if err := client.Send(request); err != nil {
-		return api.Event{}, err
-	}
-	event, err := client.Read()
-	if err == nil && event.Type != expected {
-		return event, errors.New("unexpected Bettor API response")
-	}
-	return event, err
-}
-
-func validInvite(invite string) bool {
-	if len(invite) != len("relaytor1-")+128 || !strings.HasPrefix(invite, "relaytor1-") {
-		return false
-	}
-	for _, char := range strings.TrimPrefix(invite, "relaytor1-") {
-		if !(char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' || char >= '0' && char <= '9' || char == '-' || char == '_') {
-			return false
-		}
-	}
-	return true
-}
-
 func readInvite(path string) (string, error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -230,10 +190,14 @@ func readInvite(path string) (string, error) {
 		return "", err
 	}
 	invite := strings.TrimSpace(string(raw))
-	if len(raw) > 1024 || !validInvite(invite) {
+	if len(raw) > 1024 {
 		return "", errors.New("invalid Relaytor invite file")
 	}
-	return invite, nil
+	parsed, err := relaytor.ParseInvite(invite)
+	if err != nil {
+		return "", errors.New("invalid Relaytor invite file")
+	}
+	return string(parsed), nil
 }
 
 func writePrivateFile(path, invite string) error {
@@ -261,41 +225,45 @@ func terminalText(text string) string {
 	}, text)
 }
 
-func chat(parent context.Context, socket string, request api.Request, input io.Reader, output, diagnostics io.Writer) error {
+func chat(parent context.Context, socket, action, value string, input io.Reader, output, diagnostics io.Writer) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	client, err := api.Dial(ctx, socket)
+	client := relaytor.NewClient(socket)
+	options := relaytor.SessionOptions{OnProgress: func(text string) {
+		fmt.Fprintln(diagnostics, terminalText(text))
+	}}
+	var session *relaytor.Session
+	var err error
+	switch action {
+	case "ring":
+		var contactID relaytor.ContactID
+		contactID, err = relaytor.ParseContactID(value)
+		if err == nil {
+			session, err = client.Call(ctx, contactID, options)
+		}
+	case "listen", "join":
+		var invite relaytor.Invite
+		invite, err = relaytor.ParseInvite(value)
+		if err == nil && action == "listen" {
+			session, err = client.Listen(ctx, invite, options)
+		} else if err == nil {
+			session, err = client.Accept(ctx, invite, options)
+		}
+	default:
+		err = fmt.Errorf("unknown Relaytor session action %q", action)
+	}
 	if err != nil {
+		if parent.Err() != nil {
+			return nil
+		}
 		return err
 	}
-	defer client.Close()
-	if err := client.Send(request); err != nil {
-		return err
-	}
-	for {
-		event, err := client.Read()
-		if err != nil {
-			if parent.Err() != nil {
-				return nil
-			}
-			return err
-		}
-		switch event.Type {
-		case "waiting":
-			fmt.Fprintln(diagnostics, terminalText(event.Text))
-		case "connected":
-			if !contacts.ValidID(event.Peer) {
-				return errors.New("Bettor returned an invalid peer ID")
-			}
-			fmt.Fprintf(diagnostics, "Connected to %s. Type a message or /quit.\n", event.Peer)
-			return exchangeMessages(ctx, cancel, client, input, output, diagnostics)
-		default:
-			return errors.New("unexpected Bettor session event")
-		}
-	}
+	defer session.Close()
+	fmt.Fprintf(diagnostics, "Connected to %s. Type a message or /quit.\n", session.PeerID)
+	return exchangeMessages(ctx, cancel, session, input, output, diagnostics)
 }
 
-func exchangeMessages(ctx context.Context, cancel context.CancelFunc, client *api.Client, input io.Reader, output, diagnostics io.Writer) error {
+func exchangeMessages(ctx context.Context, cancel context.CancelFunc, session *relaytor.Session, input io.Reader, output, diagnostics io.Writer) error {
 	inputError := make(chan error, 1)
 	go func() {
 		scanner := bufio.NewScanner(input)
@@ -312,11 +280,11 @@ func exchangeMessages(ctx context.Context, cancel context.CancelFunc, client *ap
 			if message == "" {
 				continue
 			}
-			if len(message) > api.MaxMessage || !utf8.ValidString(message) || terminalText(message) != message {
+			if len(message) > 4096 || !utf8.ValidString(message) || terminalText(message) != message {
 				fmt.Fprintln(diagnostics, "Message must be valid text of at most 4096 bytes.")
 				continue
 			}
-			if err := client.Send(api.Request{Action: "send", Text: message}); err != nil {
+			if _, err := session.Write([]byte(message + "\n")); err != nil {
 				inputError <- err
 				cancel()
 				return
@@ -330,14 +298,16 @@ func exchangeMessages(ctx context.Context, cancel context.CancelFunc, client *ap
 			cancel()
 			return
 		}
-		if err := client.Send(api.Request{Action: "eof"}); err != nil {
-			inputError <- err
-			cancel()
-		}
+		cancel()
 	}()
+	messageScanner := bufio.NewScanner(session)
+	messageScanner.Buffer(make([]byte, 4096), 64<<10)
 	for {
-		event, err := client.Read()
-		if err != nil {
+		if messageScanner.Scan() {
+			fmt.Fprintf(output, "peer> %s\n", terminalText(messageScanner.Text()))
+			continue
+		}
+		if err := messageScanner.Err(); err != nil {
 			select {
 			case err := <-inputError:
 				return err
@@ -348,14 +318,7 @@ func exchangeMessages(ctx context.Context, cancel context.CancelFunc, client *ap
 			}
 			return err
 		}
-		switch event.Type {
-		case "message":
-			fmt.Fprintf(output, "peer> %s\n", terminalText(event.Text))
-		case "closed":
-			fmt.Fprintln(diagnostics, "Contact disconnected.")
-			return nil
-		default:
-			return errors.New("unexpected Bettor chat event")
-		}
+		fmt.Fprintln(diagnostics, "Contact disconnected.")
+		return nil
 	}
 }

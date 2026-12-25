@@ -2,15 +2,12 @@ package app
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"net"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/charmbracelet/bubbles/textinput"
-	"github.com/ipelmar/Signalator/internal/api"
 )
 
 func TestDashboardSessionUsesContactForRingAndInviteForJoin(t *testing.T) {
@@ -21,7 +18,7 @@ func TestDashboardSessionUsesContactForRingAndInviteForJoin(t *testing.T) {
 	}
 	defer listener.Close()
 
-	requests := make(chan api.Request, 2)
+	requests := make(chan fakeRelaytorRequest, 2)
 	serverErrors := make(chan error, 1)
 	go func() {
 		for range 2 {
@@ -30,20 +27,24 @@ func TestDashboardSessionUsesContactForRingAndInviteForJoin(t *testing.T) {
 				serverErrors <- err
 				return
 			}
-			var request api.Request
+			var request fakeRelaytorRequest
 			err = json.NewDecoder(connection).Decode(&request)
-			connection.Close()
 			if err != nil {
+				connection.Close()
 				serverErrors <- err
 				return
 			}
 			requests <- request
+			encoder := json.NewEncoder(connection)
+			_ = encoder.Encode(fakeRelaytorEvent{Version: fakeRelaytorAPIVersion, Type: "waiting", Text: "building"})
+			_ = encoder.Encode(fakeRelaytorEvent{Version: fakeRelaytorAPIVersion, Type: "connected", Peer: contactIDForTest})
+			connection.Close()
 		}
 	}()
 
-	model := dashboardModel{ctx: context.Background(), socket: socket}
-	contactID := base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("a", 32)))
-	invite := "relaytor1-" + strings.Repeat("B", 128)
+	model := dashboardModel{ctx: context.Background(), socket: socket, input: textinput.New(), page: pageChat}
+	contactID := contactIDForTest
+	invite := fakeInvite()
 
 	for _, testCase := range []struct {
 		action  string
@@ -54,12 +55,12 @@ func TestDashboardSessionUsesContactForRingAndInviteForJoin(t *testing.T) {
 		{action: "ring", value: contactID, contact: contactID},
 		{action: "join", value: invite, invite: invite},
 	} {
-		message, ok := model.startSession(testCase.action, testCase.value)().(dashboardSessionStartMsg)
-		if !ok || message.err != nil || message.client == nil {
+		progress := make(chan string, 8)
+		message, ok := model.startSession(context.Background(), testCase.action, testCase.value, progress)().(dashboardSessionStartMsg)
+		if !ok || message.err != nil || message.session == nil {
 			t.Fatalf("start %s session: %+v", testCase.action, message)
 		}
 		if testCase.action == "ring" {
-			model.input = textinput.New()
 			updated, _ := model.Update(message)
 			model = updated.(dashboardModel)
 			if !model.input.Focused() {
@@ -67,7 +68,7 @@ func TestDashboardSessionUsesContactForRingAndInviteForJoin(t *testing.T) {
 			}
 			model.closeChat()
 		} else {
-			message.client.Close()
+			message.session.Close()
 		}
 		request := <-requests
 		if request.Action != testCase.action || request.Contact != testCase.contact || request.Invite != testCase.invite {
@@ -80,6 +81,8 @@ func TestDashboardSessionUsesContactForRingAndInviteForJoin(t *testing.T) {
 	default:
 	}
 }
+
+const contactIDForTest = "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI"
 
 func TestDashboardIgnoresReadErrorAfterClosingChat(t *testing.T) {
 	model := dashboardModel{page: pageHome, notice: "Chat closed."}

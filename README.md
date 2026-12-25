@@ -2,20 +2,20 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-Signalator is a terminal chat client for [Bettor](https://github.com/ipelmar/Bettor). Save a contact by their Bettor contact ID, share a private invite, and exchange live messages over two Relaytor circuits. Your local Bettor node builds the circuits, keeps the contact keys, and authenticates and encrypts the conversation.
+Signalator is a terminal chat client built on the [Relaytor Go library](https://github.com/ipelmar/Relaytor), which uses a local [Bettor](https://github.com/ipelmar/Bettor) node for its network paths. Save a contact by Relaytor ID, share a private invite, and exchange live messages over encrypted circuits.
 
 ## Features
 
-- **Bettor contacts.** Save a stable Bettor contact ID under a local nickname.
+- **Relaytor contacts.** Save a stable contact ID under a local nickname.
 - **Private invitations.** Share an invite file with a specific contact. Bettor publishes and fetches the encrypted meeting offer through its onion circuits.
 - **Live terminal chat.** Open a two-way session with an authenticated contact. No chat history is stored by Signalator.
 
 ## Quick setup
 
-On Linux or WSL, install Go 1.25.7 or newer. Signalator needs the current Bettor node running locally; an older Bettor worker will not have the Relaytor API socket. You also need access to reachable Relaytor-capable relays.
+On Linux or WSL, install Go 1.25.7 or newer. Run a current Bettor node locally; Signalator's Relaytor library uses its local socket. You also need access to reachable Relaytor-capable relays.
 
 ```sh
-# Terminal 1: update Bettor so its worker includes the Relaytor API.
+# Terminal 1: install and start Bettor with its local Relaytor stream API.
 cd ~/bettor
 git pull
 bettor -stop
@@ -51,6 +51,8 @@ signalator incoming
 ```
 
 `signalator incoming` checks once and prints a private invite for manual joining. For the interactive accept flow, use the Calls screen. Once connected, each person can type a message and press Enter. Type `/quit` to disconnect.
+
+Signalator depends on the Relaytor Go module for contact validation, call setup, and raw byte-stream sessions. It does not import Bettor's internal Go packages.
 
 ## Developer quick start
 
