@@ -92,8 +92,9 @@ type dashboardSessionStartMsg struct {
 }
 
 type dashboardSessionEventMsg struct {
-	text string
-	err  error
+	session *relaytor.Session
+	text    string
+	err     error
 }
 
 type dashboardSessionProgressMsg struct {
@@ -233,14 +234,15 @@ func (model dashboardModel) beginSession(action, value string) (dashboardModel, 
 
 func (model dashboardModel) readSession() tea.Cmd {
 	scanner := model.chatScanner
+	session := model.client
 	return func() tea.Msg {
 		if scanner == nil {
-			return dashboardSessionEventMsg{err: io.EOF}
+			return dashboardSessionEventMsg{session: session, err: io.EOF}
 		}
 		if scanner.Scan() {
-			return dashboardSessionEventMsg{text: scanner.Text()}
+			return dashboardSessionEventMsg{session: session, text: scanner.Text()}
 		}
-		return dashboardSessionEventMsg{err: scanner.Err()}
+		return dashboardSessionEventMsg{session: session, err: scanner.Err()}
 	}
 }
 
@@ -332,7 +334,7 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return model, sessionHealthTick(model.client)
 	case dashboardSessionEventMsg:
-		if model.page != pageChat || model.client == nil {
+		if model.page != pageChat || model.client == nil || message.session != model.client {
 			return model, nil
 		}
 		if message.err != nil {
