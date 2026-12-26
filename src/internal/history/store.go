@@ -1,12 +1,15 @@
 package history
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/ipelmar/Routor/src/internal/contacts"
@@ -44,8 +47,16 @@ func (store Store) Append(contactID, direction, text string) error {
 		return err
 	}
 	path := filepath.Join(store.Directory, contactID+".jsonl")
-	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
+		return err
+	}
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX); err != nil {
+		file.Close()
+		return err
+	}
+	if err := truncateIncompleteRecord(file); err != nil {
+		file.Close()
 		return err
 	}
 	if err := file.Chmod(0600); err != nil {
@@ -76,13 +87,21 @@ func (store Store) List(contactID string) ([]Message, error) {
 		return nil, err
 	}
 	defer file.Close()
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_SH); err != nil {
+		return nil, err
+	}
 	messages := make([]Message, 0)
-	decoder := json.NewDecoder(file)
+	reader := bufio.NewReader(file)
 	for {
-		var message Message
-		if err := decoder.Decode(&message); errors.Is(err, io.EOF) {
+		line, err := reader.ReadBytes('\n')
+		if errors.Is(err, io.EOF) {
 			break
-		} else if err != nil {
+		}
+		if err != nil {
+			return nil, err
+		}
+		var message Message
+		if err := json.Unmarshal(line, &message); err != nil {
 			return nil, err
 		}
 		if message.Direction != "you" && message.Direction != "them" {
@@ -103,4 +122,32 @@ func (store Store) unlock() {
 	if store.mutex != nil {
 		store.mutex.Unlock()
 	}
+}
+
+// Only newline-terminated records are committed. Recover a torn final append.
+func truncateIncompleteRecord(file *os.File) error {
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	end := info.Size()
+	buffer := make([]byte, 4096)
+	for end > 0 {
+		start := end - int64(len(buffer))
+		if start < 0 {
+			start = 0
+		}
+		chunk := buffer[:end-start]
+		if _, err := file.ReadAt(chunk, start); err != nil {
+			return err
+		}
+		if index := bytes.LastIndexByte(chunk, '\n'); index >= 0 {
+			if start+int64(index)+1 == info.Size() {
+				return nil
+			}
+			return file.Truncate(start + int64(index) + 1)
+		}
+		end = start
+	}
+	return file.Truncate(0)
 }
