@@ -242,7 +242,11 @@ func (model dashboardModel) readSession() tea.Cmd {
 		if scanner.Scan() {
 			return dashboardSessionEventMsg{session: session, text: scanner.Text()}
 		}
-		return dashboardSessionEventMsg{session: session, err: scanner.Err()}
+		err := scanner.Err()
+		if err == nil {
+			err = io.EOF
+		}
+		return dashboardSessionEventMsg{session: session, err: err}
 	}
 }
 
