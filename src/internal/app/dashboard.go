@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/ipelmar/Relaytor/src/relaytor"
 	"github.com/ipelmar/Routor/src/internal/contacts"
+	"github.com/ipelmar/Routor/src/internal/history"
 )
 
 type dashboardPage uint8
@@ -42,6 +43,7 @@ type dashboardModel struct {
 	ctx             context.Context
 	socket          string
 	store           contacts.Store
+	historyStore    history.Store
 	page            dashboardPage
 	form            dashboardForm
 	input           textinput.Model
@@ -136,12 +138,13 @@ func runDashboard(ctx context.Context, socket, data string, input io.Reader, out
 	textField.Prompt = "  › "
 	textField.CharLimit = 1024
 	model := dashboardModel{
-		ctx:       ctx,
-		socket:    socket,
-		store:     contacts.Store{Directory: filepath.Join(data, "contacts")},
-		page:      pageHome,
-		input:     textField,
-		chatState: "Not connected",
+		ctx:          ctx,
+		socket:       socket,
+		store:        contacts.Store{Directory: filepath.Join(data, "contacts")},
+		historyStore: history.NewStore(filepath.Join(data, "history")),
+		page:         pageHome,
+		input:        textField,
+		chatState:    "Not connected",
 	}
 	program := tea.NewProgram(model, tea.WithContext(ctx), tea.WithAltScreen(), tea.WithInput(input), tea.WithOutput(output))
 	finalModel, err := program.Run()
@@ -297,6 +300,18 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		model.chatPeer = string(message.session.PeerID)
 		model.chatState = "Secure circuit connected"
 		model.chatLines = nil
+		previous, historyError := model.historyStore.List(model.chatPeer)
+		if historyError != nil {
+			model.notice = "Couldn't load conversation history: " + historyError.Error()
+		} else {
+			for _, entry := range previous {
+				prefix := "THEM  "
+				if entry.Direction == "you" {
+					prefix = "YOU   "
+				}
+				model.chatLines = appendBounded(model.chatLines, prefix+terminalText(entry.Text))
+			}
+		}
 		model.input.Reset()
 		focusCommand := model.input.Focus()
 		model.chatScanner = bufio.NewScanner(message.session)
@@ -330,7 +345,11 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			model.page = pageHome
 			return model, nil
 		}
-		model.chatLines = appendBounded(model.chatLines, "THEM  "+terminalText(message.text))
+		text := terminalText(message.text)
+		if err := model.historyStore.Append(model.chatPeer, "them", text); err != nil {
+			model.notice = "Couldn't save conversation message: " + err.Error()
+		}
+		model.chatLines = appendBounded(model.chatLines, "THEM  "+text)
 		return model, model.readSession()
 	case dashboardSessionProgressMsg:
 		if model.page == pageChat && message.open {
@@ -620,6 +639,9 @@ func (model dashboardModel) updateChat(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if _, err := model.client.Write([]byte(message + "\n")); err != nil {
 			model.notice = "Message send failed: " + err.Error()
 			return model, nil
+		}
+		if err := model.historyStore.Append(model.chatPeer, "you", message); err != nil {
+			model.notice = "Couldn't save conversation message: " + err.Error()
 		}
 		model.chatLines = appendBounded(model.chatLines, "YOU   "+message)
 		return model, nil

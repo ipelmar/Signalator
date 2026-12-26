@@ -34,6 +34,8 @@ Run `routor` with no command to open the full-screen terminal interface. The hom
 
 While chatting, press **Enter** to send, **Esc** or type `/quit` to leave. The Bettor node continues running after the Routor interface closes.
 
+Routor saves sent and received messages as they arrive. Conversation history is keyed by the authenticated Relaytor contact ID, so it appears again when you call that person later, including after restarting Routor. History stays on this machine under `$XDG_DATA_HOME/routor/history` (normally `~/.local/share/routor/history`) with owner-only file permissions. It is plain local data and is not synced or encrypted at rest.
+
 The full-screen interface starts only when standard input and output are terminals. In scripts and pipes, use the commands below. These call the same Relaytor library API as the interactive interface:
 
 | Command | Behavior |
@@ -54,7 +56,7 @@ DHT inbox calls use an encrypted record under the recipient's stable Relaytor co
 
 - Bettor defaults to `$XDG_DATA_HOME/bettor/control/circuits.sock`, or `~/.local/share/bettor/control/circuits.sock` without an absolute XDG data directory.
 - Set `BETTOR_DATA` to the directory supplied to Bettor's `-data` flag, or use `routor -socket /path/to/circuits.sock …`.
-- Routor stores contacts under `$XDG_DATA_HOME/routor/contacts`, or `~/.local/share/routor/contacts`. Pass `-data DIR` to choose a different Routor data directory. It is separate from Bettor's data.
+- Routor stores contacts under `$XDG_DATA_HOME/routor/contacts` and chat history under `$XDG_DATA_HOME/routor/history`, or below `~/.local/share/routor` by default. Pass `-data DIR` to choose a different Routor data directory. It is separate from Bettor's data.
 - Routor flags go before the command. Invite files may be copied over a channel you trust. Keep them private.
 
 ## Relaytor library and recovery
@@ -65,7 +67,7 @@ Relaytor prepares three paths per direction before returning a session. Each sen
 
 Update and restart Bettor before using this release: it requires the **version 3 primitive API**, not the old contact-level socket protocol. Existing contact IDs are preserved by using the previous `relaytor.seed` file. Relaytor reads the seed directly; Bettor no longer loads it. The chat process therefore needs read access to the data directory, normally provided by running both under the same user. Custom integrations can set `Client.IdentityPath`.
 
-State is held in memory. Process restarts require a new call. When all paths remain unavailable for 90 seconds, the session fails. Independent circuits can share relays; three routes do not guarantee three independent failures. See the [Relaytor guide](https://github.com/ipelmar/Relaytor/blob/main/docs/README.md).
+Live session state is held in memory, so process restarts require a new call. Chat messages are saved locally as they arrive. When all paths remain unavailable for 90 seconds, the session fails. Independent circuits can share relays; three routes do not guarantee three independent failures. See the [Relaytor guide](https://github.com/ipelmar/Relaytor/blob/main/docs/README.md).
 
 ## Development and tests
 
@@ -73,6 +75,7 @@ State is held in memory. Process restarts require a new call. When all paths rem
 - `src/internal/app/` handles CLI commands and conversation display.
 - The Relaytor Go module provides Routor's Bettor socket client and byte-stream session.
 - `src/internal/contacts/` stores the address book.
+- `src/internal/history/` stores local conversation messages by Relaytor contact ID.
 
 Tests live in `tests/testdata/`. Run `./scripts/test.sh` for Routor's tests; the script maps them into the app package with a temporary Go overlay. Plain `go test ./...` does not include these files. Bettor's optional cross-project test launches two Routor binaries and passes messages through the Relaytor library, two Bettor circuits, and a real Kademlia DHT over simulated links.
 
@@ -86,4 +89,4 @@ Set `BETTOR_TEST_RANDOMX=1` on that test to use native RandomX at the simulation
 
 ## Privacy and scope
 
-Routor currently supports one live conversation per invocation. Offline delivery, group chat, attachments, multi-device sync, and message history are outside this version. Relaytor's end-to-end TLS protects messages before they reach Bettor. The chat process holds the keys; the Bettor primitive stream carries ciphertext. Each entry relay sees the network address of its direct peer, and relays on attached paths may correlate timing. The contact ID API does not expose the other endpoint's IP. See [Relaytor's privacy and limits](https://github.com/ipelmar/Relaytor/blob/main/docs/README.md#privacy-and-limitations).
+Routor currently supports one live conversation per invocation. Offline delivery, group chat, attachments, and multi-device sync are outside this version. Conversation history is plaintext on the local filesystem, protected by owner-only permissions. Relaytor's end-to-end TLS protects messages before they reach Bettor. The chat process holds the keys; the Bettor primitive stream carries ciphertext. Each entry relay sees the network address of its direct peer, and relays on attached paths may correlate timing. The contact ID API does not expose the other endpoint's IP. See [Relaytor's privacy and limits](https://github.com/ipelmar/Relaytor/blob/main/docs/README.md#privacy-and-limitations).

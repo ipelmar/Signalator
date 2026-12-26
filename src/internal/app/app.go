@@ -18,6 +18,7 @@ import (
 
 	"github.com/ipelmar/Relaytor/src/relaytor"
 	"github.com/ipelmar/Routor/src/internal/contacts"
+	"github.com/ipelmar/Routor/src/internal/history"
 )
 
 const usage = `Usage: routor [-socket PATH] [-data DIR] COMMAND
@@ -70,6 +71,7 @@ func Run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 		return nil
 	}
 	store := contacts.Store{Directory: filepath.Join(*dataDirectory, "contacts")}
+	conversationHistory := history.NewStore(filepath.Join(*dataDirectory, "history"))
 	switch args[0] {
 	case "contact":
 		if len(args) != 4 || args[1] != "add" {
@@ -135,7 +137,7 @@ func Run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 		if err != nil {
 			return err
 		}
-		return chat(ctx, *socketPath, "ring", contact, input, output, diagnostics)
+		return chat(ctx, *socketPath, "ring", contact, conversationHistory, input, output, diagnostics)
 	case "incoming":
 		if len(args) != 1 {
 			return errors.New("use: routor incoming")
@@ -163,7 +165,7 @@ func Run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 		if err != nil {
 			return err
 		}
-		return chat(ctx, *socketPath, args[0], invite, input, output, diagnostics)
+		return chat(ctx, *socketPath, args[0], invite, conversationHistory, input, output, diagnostics)
 	default:
 		return fmt.Errorf("unknown command %q (run routor help)", args[0])
 	}
@@ -226,7 +228,7 @@ func terminalText(text string) string {
 	}, text)
 }
 
-func chat(parent context.Context, socket, action, value string, input io.Reader, output, diagnostics io.Writer) error {
+func chat(parent context.Context, socket, action, value string, conversationHistory history.Store, input io.Reader, output, diagnostics io.Writer) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	client := relaytor.NewClient(socket)
@@ -261,10 +263,22 @@ func chat(parent context.Context, socket, action, value string, input io.Reader,
 	}
 	defer session.Close()
 	fmt.Fprintf(diagnostics, "Connected to %s. Type a message or /quit.\n", session.PeerID)
-	return exchangeMessages(ctx, cancel, session, input, output, diagnostics)
+	previous, historyError := conversationHistory.List(string(session.PeerID))
+	if historyError != nil {
+		fmt.Fprintln(diagnostics, "Couldn't load conversation history:", historyError)
+	} else {
+		for _, message := range previous {
+			prefix := "peer> "
+			if message.Direction == "you" {
+				prefix = "you> "
+			}
+			fmt.Fprintf(output, "%s%s\n", prefix, terminalText(message.Text))
+		}
+	}
+	return exchangeMessages(ctx, cancel, session, conversationHistory, input, output, diagnostics)
 }
 
-func exchangeMessages(ctx context.Context, cancel context.CancelFunc, session *relaytor.Session, input io.Reader, output, diagnostics io.Writer) error {
+func exchangeMessages(ctx context.Context, cancel context.CancelFunc, session *relaytor.Session, conversationHistory history.Store, input io.Reader, output, diagnostics io.Writer) error {
 	inputError := make(chan error, 1)
 	go func() {
 		scanner := bufio.NewScanner(input)
@@ -291,6 +305,9 @@ func exchangeMessages(ctx context.Context, cancel context.CancelFunc, session *r
 				cancel()
 				return
 			}
+			if err := conversationHistory.Append(string(session.PeerID), "you", message); err != nil {
+				fmt.Fprintln(diagnostics, "Couldn't save conversation message:", err)
+			}
 		}
 		if ctx.Err() != nil {
 			return
@@ -307,7 +324,11 @@ func exchangeMessages(ctx context.Context, cancel context.CancelFunc, session *r
 	messageScanner.Buffer(make([]byte, 4096), 64<<10)
 	for {
 		if messageScanner.Scan() {
-			fmt.Fprintf(output, "peer> %s\n", terminalText(messageScanner.Text()))
+			message := terminalText(messageScanner.Text())
+			if err := conversationHistory.Append(string(session.PeerID), "them", message); err != nil {
+				fmt.Fprintln(diagnostics, "Couldn't save conversation message:", err)
+			}
+			fmt.Fprintf(output, "peer> %s\n", message)
 			continue
 		}
 		if err := messageScanner.Err(); err != nil {

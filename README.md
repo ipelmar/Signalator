@@ -8,7 +8,7 @@ Routor is a terminal chat client built on the [Relaytor Go library](https://gith
 
 - **Relaytor contacts.** Save a stable contact ID under a local nickname.
 - **Private invitations.** Share an invite file with a specific contact. Bettor publishes and fetches the encrypted meeting offer through its onion circuits.
-- **Live terminal chat.** Open a two-way session with an authenticated contact. No chat history is stored by Routor.
+- **Live terminal chat.** Open a two-way session with an authenticated contact. Conversations are saved locally by contact ID and restored when you call again.
 
 ## Quick setup
 
